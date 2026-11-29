@@ -261,11 +261,13 @@ function tips(l){
       if (w.pct >= 40 && hitIn < left)
         out.push([w.pct >= 80 ? 'crit' : 'warn', `با سرعت فعلی حدود ساعت ${tf.format(new Date(now + hitIn))} به سقف ۵ ساعته می‌رسید، ${dur(left - hitIn)} پیش از ریست. کار سنگین را بگذارید برای بعد از ${tf.format(reset)}.`]);
     } else if (w.kind === 'weekly_all') {
-      const days = left / 864e5;
-      if (w.pct > frac * 100 + 10)
-        out.push(['warn', `مصرف هفتگی جلوتر از زمان است: ${fa(w.pct)}٪ در ${fa(frac*100)}٪ هفته. تا ریست روزی حدود ${fa((100 - w.pct) / Math.max(days, .1))}٪ بماند.`]);
+      const days = left / 864e5, hitIn = (100 - w.pct) / (w.pct / (span(w) * frac));   // local linear pace estimate (claude.ai's "Your usage" note isn't in the usage API)
+      if (w.pct >= 25 && hitIn < left)
+        out.push([w.pct >= 90 ? 'crit' : 'warn', `حواستان باشد: با سرعت فعلی سهمیه هفتگی ${when(now + hitIn)} تمام می‌شود، ${dur(left - hitIn)} پیش از ریست (${when(reset)}). تا ریست روزی حدود ${fa((100 - w.pct) / Math.max(days, 1))}٪ مصرف کنید.`]);
       else if (days < 1.5 && w.pct < 60)
         out.push(['good', `تا ریست هفتگی ${dur(left)} مانده و ${fa(100 - w.pct)}٪ سهمیه استفاده نشده؛ وقت کارهای سنگین است.`]);
+      else if (hitIn >= left)
+        out.push(['good', `با سرعت فعلی سهمیه هفتگی تا ریست (${when(reset)}) کم نمی‌آید.`]);
     }
   }
   const p = v => fa(v * 100);
