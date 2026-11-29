@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""ClaudeDash - a lightweight local dashboard for Claude Code usage.
+
+Reads only local files under ~/.claude (stdlib only, no hooks, nothing leaves the
+machine) and serves a Persian RTL page plus a small JSON API on 127.0.0.1.
+
+    python server.py [--port 4848] [--open]
+"""
+import json
+import os
+import re
+import sys
+import threading
+import time
+import webbrowser
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+HERE = Path(__file__).resolve().parent
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+PROJECTS = CLAUDE / "projects"
+CLAUDE_JSON = Path.home() / ".claude.json"
+PRICING = {k: v for k, v in json.loads((HERE / "pricing.json").read_text("utf-8")).items() if not k.startswith("_")}
+COMMAND_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+BLOCK = timedelta(hours=5)
+
+# ---------------------------------------------------------------- parsing
+
+def parse_ts(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone()
+    except (AttributeError, ValueError):
+        return None
+
+
+def norm_model(m):
+    m = (m or "").split("/")[-1].replace(".", "-")
+    return m
+
+
+def cost_of(model, i, o, w5, w1, r):
+    p = PRICING.get(model)
+    if not p:
+        return 0.0
+    pin, pout, pread = p
+    return (i * pin + o * pout + w5 * pin * 1.25 + w1 * pin * 2 + r * pread) / 1e6
+
+
+def tool_label(name, inp):
+    """Short human summary of a tool call input."""
+    inp = inp if isinstance(inp, dict) else {}
+    for k in ("command", "file_path", "pattern", "skill", "url", "query", "description", "prompt"):
+        v = inp.get(k)
+        if isinstance(v, str) and v:
+            return v[:300]
+    return ""
+
+
+def iter_json(path, tail_bytes=0):
+    with open(path, "rb") as fh:
+        if tail_bytes:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - tail_bytes))
+            if size > tail_bytes:
+                fh.readline()  # drop the partial first line
+        for raw in fh:
+            try:
+                yield json.loads(raw)
+            except ValueError:
+                continue
+
+
+def user_text(content):
+    """Return (text, is_tool_result_only, error_count) for a user message."""
+    if isinstance(content, str):
+        return content, False, 0
+    texts, results, errors = [], 0, 0
+    for c in content or []:
+        if c.get("type") == "text":
+            texts.append(c.get("text", ""))
+        elif c.get("type") == "tool_result":
+            results += 1
+            errors += 1 if c.get("is_error") else 0
+    return "\n".join(texts), results > 0 and not texts, errors
+
+
+def parse_file(path):
+    s = {
+        "session": None, "cwd": None, "title": None, "prompt": None, "branch": None,
+        "entry": None, "first": None, "last": None, "turns": 0, "errors": 0,
+        "sub": "subagents" in path.parts, "msgs": [], "tools": Counter(), "skills": Counter(),
+        "mcp": Counter(), "agents": Counter(),
+    }
+    for d in iter_json(path):
+        t = d.get("type")
+        if t == "custom-title":
+            s["title"] = d.get("customTitle") or s["title"]
+            continue
+        ts = d.get("timestamp")
+        if ts:
+            s["first"] = min(s["first"] or ts, ts)
+            s["last"] = max(s["last"] or ts, ts)
+        if d.get("cwd") and not s["cwd"]:
+            s.update(cwd=d["cwd"], branch=d.get("gitBranch"), entry=d.get("entrypoint"))
+        if d.get("sessionId") and not s["session"]:
+            s["session"] = d["sessionId"]
+        msg = d.get("message") or {}
+        if t == "user" and not d.get("isMeta"):
+            text, only_results, errs = user_text(msg.get("content"))
+            s["errors"] += errs
+            for cmd in COMMAND_RE.findall(text):
+                s["skills"][cmd] += 1
+            if text and not only_results:
+                s["turns"] += 1
+                if not s["prompt"] and not text.startswith("<"):
+                    s["prompt"] = text[:200]
+        elif t == "assistant":
+            for c in msg.get("content") or []:
+                if c.get("type") != "tool_use":
+                    continue
+                name, inp = c.get("name", ""), c.get("input") or {}
+                s["tools"][name] += 1
+                if name == "Skill" and inp.get("skill"):
+                    s["skills"][inp["skill"]] += 1
+                elif name.startswith("mcp__"):
+                    s["mcp"][name.split("__")[1]] += 1
+                elif name in ("Agent", "Task"):
+                    s["agents"][inp.get("subagent_type") or "general-purpose"] += 1
+            u, mid, model = msg.get("usage"), msg.get("id"), norm_model(msg.get("model"))
+            if u and mid and model != "<synthetic>":
+                cc = u.get("cache_creation") or {}
+                w1 = cc.get("ephemeral_1h_input_tokens", 0)
+                w5 = cc.get("ephemeral_5m_input_tokens", u.get("cache_creation_input_tokens", 0) - w1)
+                s["msgs"].append((mid, ts, model, u.get("input_tokens", 0), u.get("output_tokens", 0),
+                                  w5, w1, u.get("cache_read_input_tokens", 0)))
+    return s
+
+
+# ---------------------------------------------------------------- index
+
+class Index:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.files = {}          # path -> ((mtime, size), parsed)
+        self.checked = 0
+        self.sessions = {}
+        self.msgs = []           # deduped, sorted: dict rows
+
+    def refresh(self):
+        with self.lock:
+            if time.time() - self.checked < 3:
+                return
+            self.checked = time.time()
+            changed = False
+            seen = set()
+            for p in PROJECTS.glob("**/*.jsonl"):
+                seen.add(p)
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                key = (st.st_mtime, st.st_size)
+                if self.files.get(p, (None,))[0] != key:
+                    self.files[p] = (key, parse_file(p))
+                    changed = True
+            for p in set(self.files) - seen:
+                del self.files[p]
+                changed = True
+            if changed or not self.sessions:
+                self._rebuild()
+
+    def _rebuild(self):
+        sessions, msgs, seen = {}, [], set()
+        for path, (_, f) in sorted(self.files.items(), key=lambda kv: kv[1][1]["sub"]):
+            sid = f["session"] or path.stem
+            s = sessions.get(sid)
+            if s is None:
+                cwd = f["cwd"] or ""
+                pk, pname = project_of(cwd)
+                s = sessions[sid] = {
+                    "id": sid, "path": str(path), "cwd": cwd, "project": pk, "projectName": pname,
+                    "title": f["title"], "prompt": f["prompt"], "branch": f["branch"], "entry": f["entry"],
+                    "first": f["first"], "last": f["last"], "turns": 0, "errors": 0, "subagents": 0,
+                    "files": [], "tools": Counter(), "skills": Counter(), "mcp": Counter(), "agents": Counter(),
+                    "cost": 0.0, "tokens": 0, "calls": 0, "models": Counter(),
+                }
+            s["files"].append(str(path))
+            s["subagents"] += 1 if f["sub"] else 0
+            s["title"] = s["title"] or f["title"]
+            s["first"] = min(filter(None, [s["first"], f["first"]]), default=None)
+            s["last"] = max(filter(None, [s["last"], f["last"]]), default=None)
+            for k in ("turns", "errors"):
+                s[k] += f[k] if not f["sub"] else 0
+            for k in ("tools", "skills", "mcp", "agents"):
+                s[k].update(f[k])
+            for mid, ts, model, i, o, w5, w1, r in f["msgs"]:
+                if mid in seen:
+                    continue
+                seen.add(mid)
+                c = cost_of(model, i, o, w5, w1, r)
+                tok = i + o + w5 + w1 + r
+                s["cost"] += c
+                s["tokens"] += tok
+                s["calls"] += 1
+                s["models"][model] += tok
+                dt = parse_ts(ts)
+                if dt:
+                    msgs.append({"t": dt, "s": sid, "m": model, "i": i, "o": o, "w": w5 + w1, "r": r,
+                                 "tok": tok, "c": c})
+        msgs.sort(key=lambda m: m["t"])
+        self.sessions, self.msgs = sessions, msgs
+
+
+def project_of(cwd):
+    p = cwd.replace("/", "\\").rstrip("\\")
+    if "scratch-workspaces" in p.lower() or "\\appdata\\local\\temp" in p.lower():
+        return "scratch", "بدون پوشه / موقت"
+    if not p:
+        return "unknown", "نامعلوم"
+    return p.lower(), p
+
+
+INDEX = Index()
+
+# ---------------------------------------------------------------- aggregates
+
+def since(days):
+    return None if not days else datetime.now().astimezone() - timedelta(days=days)
+
+
+def tok_sum(rows):
+    out = {"input": 0, "output": 0, "cacheWrite": 0, "cacheRead": 0, "total": 0, "cost": 0.0, "calls": 0}
+    for m in rows:
+        out["input"] += m["i"]; out["output"] += m["o"]; out["cacheWrite"] += m["w"]
+        out["cacheRead"] += m["r"]; out["total"] += m["tok"]; out["cost"] += m["c"]; out["calls"] += 1
+    return out
+
+
+def blocks_now(msgs):
+    """ccusage-style 5-hour blocks: a block opens at the hour of its first message."""
+    start, rows = None, []
+    for m in msgs:
+        if start is None or m["t"] >= start + BLOCK:
+            start, rows = m["t"].replace(minute=0, second=0, microsecond=0), []
+        rows.append(m)
+    now = datetime.now().astimezone()
+    if start is None or now >= start + BLOCK:
+        return {"active": False}
+    elapsed = max((now - start).total_seconds() / 60, 1)
+    s = tok_sum(rows)
+    return {"active": True, "start": start.isoformat(), "end": (start + BLOCK).isoformat(),
+            "minutesLeft": int((start + BLOCK - now).total_seconds() // 60), "burnPerMin": s["total"] / elapsed, **s}
+
+
+def overview(days):
+    cut = since(days)
+    rows = [m for m in INDEX.msgs if not cut or m["t"] >= cut]
+    now = datetime.now().astimezone()
+    today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    daily, heat, models = defaultdict(lambda: [0.0, 0]), [[0] * 24 for _ in range(7)], defaultdict(list)
+    for m in rows:
+        d = daily[m["t"].strftime("%Y-%m-%d")]
+        d[0] += m["c"]; d[1] += m["tok"]
+        heat[(m["t"].weekday() + 2) % 7][m["t"].hour] += 1   # 0 = Saturday (Persian week)
+        models[m["m"]].append(m)
+    active = {m["s"] for m in rows}
+    sess = [INDEX.sessions[s] for s in active]
+    tools, skills, mcp, agents = Counter(), Counter(), Counter(), Counter()
+    for s in sess:
+        tools.update(s["tools"]); skills.update(s["skills"]); mcp.update(s["mcp"]); agents.update(s["agents"])
+    return {
+        "range": tok_sum(rows),
+        "today": tok_sum(m for m in rows if m["t"] >= today0),
+        "week": tok_sum(m for m in INDEX.msgs if m["t"] >= now - timedelta(days=7)),
+        "month": tok_sum(m for m in INDEX.msgs if m["t"] >= now - timedelta(days=30)),
+        "sessions": len(active), "projects": len({s["project"] for s in sess}),
+        "turns": sum(s["turns"] for s in sess), "errors": sum(s["errors"] for s in sess),
+        "daily": [{"day": k, "cost": v[0], "tokens": v[1]} for k, v in sorted(daily.items())],
+        "heat": heat,
+        "models": sorted(({"model": k, "known": k in PRICING, **tok_sum(v)} for k, v in models.items()),
+                         key=lambda x: -x["total"]),
+        "tools": tools.most_common(15), "skills": skills.most_common(),
+        "mcp": mcp.most_common(15), "agents": agents.most_common(10),
+        "block": blocks_now(INDEX.msgs),
+        "firstDate": INDEX.msgs[0]["t"].isoformat() if INDEX.msgs else None,
+    }
+
+
+def session_row(s):
+    return {k: s[k] for k in ("id", "project", "projectName", "title", "prompt", "branch", "entry", "first",
+                              "last", "turns", "errors", "subagents", "cost", "tokens", "calls")} | {
+        "models": s["models"].most_common(), "topTools": s["tools"].most_common(5)}
+
+
+def projects(days):
+    cut = since(days)
+    out = {}
+    for s in INDEX.sessions.values():
+        if cut and (not s["last"] or parse_ts(s["last"]) < cut):
+            continue
+        p = out.setdefault(s["project"], {"key": s["project"], "name": s["projectName"], "sessions": 0,
+                                          "cost": 0.0, "tokens": 0, "calls": 0, "turns": 0, "last": None,
+                                          "tools": Counter(), "skills": Counter()})
+        p["sessions"] += 1; p["cost"] += s["cost"]; p["tokens"] += s["tokens"]; p["calls"] += s["calls"]
+        p["turns"] += s["turns"]; p["last"] = max(filter(None, [p["last"], s["last"]]), default=None)
+        p["tools"].update(s["tools"]); p["skills"].update(s["skills"])
+    rows = sorted(out.values(), key=lambda p: -p["cost"])
+    for p in rows:
+        p["tools"] = p["tools"].most_common(5); p["skills"] = p["skills"].most_common(5)
+    return rows
+
+
+def sessions(q, project, limit):
+    q = (q or "").lower()
+    rows = [s for s in INDEX.sessions.values()
+            if (not project or s["project"] == project)
+            and (not q or q in " ".join(filter(None, [s["title"], s["prompt"], s["projectName"], s["id"]])).lower())]
+    rows.sort(key=lambda s: s["last"] or "", reverse=True)
+    return {"total": len(rows), "rows": [session_row(s) for s in rows[:limit]]}
+
+
+def conversation(path, sub=False):
+    items = []
+    for d in iter_json(Path(path)):
+        t, msg, ts = d.get("type"), d.get("message") or {}, d.get("timestamp")
+        if t == "user" and not d.get("isMeta"):
+            content = msg.get("content")
+            text, only_results, _ = user_text(content)
+            if isinstance(content, list):
+                for c in content:
+                    if c.get("type") == "tool_result" and c.get("is_error"):
+                        body = c.get("content")
+                        body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+                        items.append({"k": "error", "t": ts, "text": body[:600]})
+            if text and not only_results:
+                items.append({"k": "user", "t": ts, "text": text[:4000]})
+        elif t == "assistant":
+            for c in msg.get("content") or []:
+                if c.get("type") == "text" and c.get("text", "").strip():
+                    items.append({"k": "assistant", "t": ts, "text": c["text"][:6000]})
+                elif c.get("type") == "tool_use":
+                    items.append({"k": "tool", "t": ts, "name": c.get("name"),
+                                  "text": tool_label(c.get("name"), c.get("input"))})
+    return items
+
+
+def session_detail(sid):
+    s = INDEX.sessions.get(sid)
+    if not s:
+        return None
+    main = [f for f in s["files"] if "subagents" not in Path(f).parts]
+    subs = [f for f in s["files"] if f not in main]
+    rows = [m for m in INDEX.msgs if m["s"] == sid]
+    return session_row(s) | {
+        "cwd": s["cwd"], "usage": tok_sum(rows), "tools": s["tools"].most_common(), "skills": s["skills"].most_common(),
+        "mcp": s["mcp"].most_common(), "agents": s["agents"].most_common(),
+        "items": conversation(main[0]) if main else [],
+        "subFiles": [{"name": Path(f).stem, "items": len(conversation(f))} for f in subs],
+    }
+
+
+# ---------------------------------------------------------------- config
+
+def read_json(p):
+    try:
+        return json.loads(Path(p).read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def frontmatter(p):
+    meta = {}
+    try:
+        text = Path(p).read_text("utf-8", errors="replace")
+    except OSError:
+        return meta
+    if text.startswith("---"):
+        for line in text.split("---", 2)[1].splitlines():
+            if ":" in line and not line.startswith(" "):
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip().strip("\"'")
+    return meta
+
+
+def skill_entry(p, source):
+    m = frontmatter(p)
+    return {"name": m.get("name") or Path(p).parent.name, "description": m.get("description", "")[:400],
+            "source": source, "path": str(Path(p).parent)}
+
+
+def mcp_entry(name, cfg, scope):
+    # never expose env/headers: they may hold secrets
+    return {"name": name, "scope": scope, "type": cfg.get("type", "stdio"),
+            "target": cfg.get("url") or " ".join([cfg.get("command", "")] + [str(a) for a in cfg.get("args", [])])[:200]}
+
+
+def config():
+    settings = read_json(CLAUDE / "settings.json")
+    cj = read_json(CLAUDE_JSON)
+    installed = read_json(CLAUDE / "plugins" / "installed_plugins.json").get("plugins", {})
+    enabled = settings.get("enabledPlugins", {})
+
+    skills = [skill_entry(p, "user") for p in sorted((CLAUDE / "skills").glob("*/SKILL.md"))]
+    plugins = []
+    for pid, versions in installed.items():
+        v = versions[-1] if versions else {}
+        root = Path(v.get("installPath", ""))
+        pskills = [skill_entry(p, pid) for p in sorted(root.glob("skills/*/SKILL.md"))] if root.is_dir() else []
+        skills += pskills
+        plugins.append({"id": pid, "version": v.get("version"), "enabled": bool(enabled.get(pid)),
+                        "installedAt": v.get("installedAt"), "updatedAt": v.get("lastUpdated"),
+                        "skills": len(pskills),
+                        "commands": len(list(root.glob("commands/*.md"))) if root.is_dir() else 0,
+                        "agents": len(list(root.glob("agents/*.md"))) if root.is_dir() else 0})
+
+    mcps = [mcp_entry(n, c, "global") for n, c in (cj.get("mcpServers") or {}).items()]
+    for proj, pc in (cj.get("projects") or {}).items():
+        mcps += [mcp_entry(n, c, proj) for n, c in (pc.get("mcpServers") or {}).items()]
+
+    hooks = []
+    for event, groups in (settings.get("hooks") or {}).items():
+        for g in groups:
+            for h in g.get("hooks", []):
+                hooks.append({"event": event, "matcher": g.get("matcher", ""), "type": h.get("type"),
+                              "command": (h.get("command") or h.get("prompt") or "")[:300]})
+
+    memory = []
+    for p in sorted(PROJECTS.glob("*/memory/*.md")):
+        if p.name != "MEMORY.md":
+            memory.append({"project": p.parent.parent.name, "name": p.stem, "description": frontmatter(p).get("description", "")})
+
+    claude_md = CLAUDE / "CLAUDE.md"
+    perms = settings.get("permissions") or {}
+    return {
+        "home": str(CLAUDE),
+        "settings": {"model": settings.get("model"), "effort": settings.get("effortLevel"),
+                     "defaultMode": perms.get("defaultMode"),
+                     "allow": len(perms.get("allow", [])), "deny": len(perms.get("deny", [])),
+                     "autoUpdatesChannel": settings.get("autoUpdatesChannel")},
+        "skills": skills, "plugins": plugins, "mcp": mcps, "hooks": hooks, "memory": memory,
+        "agents": [skill_entry(p, "user") for p in sorted((CLAUDE / "agents").glob("*.md"))],
+        "commands": [p.stem for p in sorted((CLAUDE / "commands").glob("*.md"))],
+        "claudeMd": claude_md.read_text("utf-8", errors="replace") if claude_md.exists() else "",
+    }
+
+
+# ---------------------------------------------------------------- live
+
+def live(minutes=30):
+    cut = time.time() - minutes * 60
+    events, active = [], []
+    for p in PROJECTS.glob("**/*.jsonl"):
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            continue
+        if mt < cut:
+            continue
+        s = INDEX.sessions.get(p.stem) or next((x for x in INDEX.sessions.values() if str(p) in x["files"]), None)
+        label = (s and (s["title"] or s["prompt"])) or p.stem
+        sid, proj = (s["id"], s["projectName"]) if s else (p.stem, "")
+        sub = "subagents" in p.parts
+        if not sub:
+            active.append({"id": sid, "title": label, "project": proj, "mtime": mt,
+                           "idleSec": int(time.time() - mt)})
+        for d in iter_json(p, tail_bytes=200_000):
+            t, msg, ts = d.get("type"), d.get("message") or {}, d.get("timestamp")
+            if not ts:
+                continue
+            base = {"t": ts, "session": sid, "title": label, "project": proj, "sub": sub}
+            if t == "user" and not d.get("isMeta"):
+                text, only_results, errs = user_text(msg.get("content"))
+                if errs:
+                    events.append(base | {"k": "error", "text": "خطای ابزار"})
+                if text and not only_results:
+                    events.append(base | {"k": "user", "text": text[:240]})
+            elif t == "assistant":
+                for c in msg.get("content") or []:
+                    if c.get("type") == "tool_use":
+                        events.append(base | {"k": "tool", "name": c.get("name"),
+                                              "text": tool_label(c.get("name"), c.get("input"))[:160]})
+                    elif c.get("type") == "text" and c.get("text", "").strip():
+                        events.append(base | {"k": "assistant", "text": c["text"][:240]})
+    events.sort(key=lambda e: e["t"], reverse=True)
+    active.sort(key=lambda a: -a["mtime"])
+    return {"active": active, "events": events[:80]}
+
+
+# ---------------------------------------------------------------- http
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        days = int(q.get("days") or 0)
+        if u.path in ("/", "/index.html"):
+            return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        routes = {
+            "/api/overview": lambda: overview(days),
+            "/api/projects": lambda: projects(days),
+            "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200)),
+            "/api/session": lambda: session_detail(q.get("id", "")),
+            "/api/config": config,
+            "/api/live": lambda: live(int(q.get("minutes") or 30)),
+        }
+        fn = routes.get(u.path)
+        if not fn:
+            return self.send(404, {"error": "not found"})
+        try:
+            INDEX.refresh()
+            res = fn()
+        except Exception as e:  # keep the dashboard alive on one bad file
+            return self.send(500, {"error": str(e)})
+        return self.send(200 if res is not None else 404, res if res is not None else {"error": "not found"})
+
+
+def main():
+    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 4848
+    t0 = time.time()
+    INDEX.refresh()
+    print(f"Indexed {len(INDEX.sessions)} sessions / {len(INDEX.msgs)} API calls in {time.time() - t0:.1f}s")
+    url = f"http://127.0.0.1:{port}/"
+    print(f"ClaudeDash: {url}")
+    if "--open" in sys.argv:
+        webbrowser.open(url)
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
