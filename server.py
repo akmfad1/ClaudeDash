@@ -9,6 +9,7 @@ machine) and serves a Persian RTL page plus a small JSON API on 127.0.0.1.
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -459,6 +460,26 @@ def config():
     }
 
 
+def run_dirs():
+    """Folders Claude Code has worked in, most recently used first (where the dashboard can start a run)."""
+    seen = {}
+    for x in sorted(INDEX.sessions.values(), key=lambda x: x["last"] or "", reverse=True):
+        if x["cwd"] and x["cwd"].lower() not in seen and Path(x["cwd"]).is_dir():
+            seen[x["cwd"].lower()] = x["cwd"]
+    return list(seen.values())
+
+
+def run_claude(d):
+    """Open interactive Claude Code in a new console window in d["cwd"], with d["prompt"] (e.g. "/skill args")."""
+    from bot import find_claude   # bot imports this module; import late
+    cwd, prompt = str(d.get("cwd") or ""), str(d.get("prompt") or "").strip()
+    if not Path(cwd).is_dir():
+        return {"error": "پوشه پیدا نشد"}
+    subprocess.Popen([find_claude()] + ([prompt] if prompt else []), cwd=cwd,
+                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- plan limits
 
 LOCAL = HERE / "local.json"     # machine-local state (not in git): last good plan reading, bot alert switch
@@ -468,15 +489,16 @@ def save_local(**kv):
     LOCAL.write_text(json.dumps({**read_json(LOCAL), **kv}, ensure_ascii=False), "utf-8")
 
 
-_limits = {"until": 0, "v": None, "ok": None}
+_limits = {"until": 0, "v": None, "ok": None, "fails": 0}
 _limits_lock = threading.Lock()
 
 
 def plan_limits():
     """5-hour / weekly plan usage as the Claude app shows it. The local OAuth token is sent only to
-    api.anthropic.com (read-only, cached 2 minutes); it is never returned to the page. When a read
-    fails the last good reading is kept (with "stale", also across restarts via local.json);
-    a 429 waits Retry-After, at least 5 minutes."""
+    api.anthropic.com (read-only, cached 5 minutes); it is never returned to the page. When a read
+    fails the last good reading is kept (with "stale", also across restarts via local.json).
+    The endpoint is rate-limited per account and Claude Code / the Claude app poll it too, so each
+    429 in a row doubles the wait (Retry-After, at least 5 minutes, at most 1 hour)."""
     with _limits_lock:
         if _limits["ok"] is None:
             _limits["ok"] = read_json(LOCAL).get("limits")
@@ -486,7 +508,7 @@ def plan_limits():
 def _plan_limits():
     if time.time() < _limits["until"]:
         return _limits["v"]
-    ttl, oauth = 120, read_json(CREDS).get("claudeAiOauth") or {}
+    ttl, oauth = 300, read_json(CREDS).get("claudeAiOauth") or {}
     if not oauth.get("accessToken"):
         err = "توکن ورود Claude Code پیدا نشد"
     elif oauth.get("expiresAt", 0) / 1000 < time.time():
@@ -505,19 +527,20 @@ def _plan_limits():
                                  "resetsAt": j[k].get("resets_at")})
             v = {"plan": oauth.get("subscriptionType"), "windows": wins, "at": datetime.now().astimezone().isoformat(),
                  "extra": bool((j.get("extra_usage") or {}).get("is_enabled"))}
-            _limits.update(until=time.time() + ttl, v=v, ok=v)
+            _limits.update(until=time.time() + ttl, v=v, ok=v, fails=0)
             save_local(limits=v)
             return v
         except urllib.error.HTTPError as e:
             if e.code == 429:
-                wait = e.headers.get("Retry-After") or ""
-                ttl = max(int(wait) if wait.isdigit() else 0, 300)
+                wait, _limits["fails"] = e.headers.get("Retry-After") or "", _limits["fails"] + 1
+                ttl = min(max(int(wait) if wait.isdigit() else 0, 300 * 2 ** (_limits["fails"] - 1)), 3600)
                 err = "سرور Anthropic موقتاً درخواست‌ها را محدود کرده (429)"
             else:
                 err = f"خواندن از سرور Anthropic ممکن نشد ({e})"
         except (OSError, ValueError) as e:
             err = f"خواندن از سرور Anthropic ممکن نشد ({e})"
-    v = {**_limits["ok"], "stale": err} if _limits["ok"] else {"error": err}
+    retry = datetime.now().astimezone() + timedelta(seconds=ttl)
+    v = {**(_limits["ok"] or {}), ("stale" if _limits["ok"] else "error"): err, "retryAt": retry.isoformat()}
     _limits.update(until=time.time() + ttl, v=v)
     return v
 
@@ -560,7 +583,10 @@ def live(minutes=30):
         label = (s and (s["title"] or s["prompt"])) or p.stem
         sid, proj = (s["id"], s["projectName"]) if s else (p.stem, "")
         sub = "subagents" in p.parts
-        if not sub:
+        old = next((a for a in active if a["id"] == sid), None)   # a resumed session can span several files
+        if not sub and (not old or old["mtime"] < mt):
+            if old:
+                active.remove(old)
             active.append({"id": sid, "title": label, "project": proj, "mtime": mt,
                            "idleSec": int(time.time() - mt)})
         for d in iter_json(p, tail_bytes=200_000):
@@ -614,6 +640,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/session": lambda: session_detail(q.get("id", "")),
             "/api/config": config,
             "/api/live": lambda: live(int(q.get("minutes") or 30)),
+            "/api/dirs": run_dirs,
         }
         fn = routes.get(u.path)
         if not fn:
@@ -624,6 +651,36 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # keep the dashboard alive on one bad file
             return self.send(500, {"error": str(e)})
         return self.send(200 if res is not None else 404, res if res is not None else {"error": "not found"})
+
+    def run_post(self):
+        # Starts programs: only the dashboard page itself may call it. A custom header can't be sent
+        # cross-site without a CORS preflight (never granted), and the Host check stops DNS rebinding.
+        if (self.headers.get("X-ClaudeDash") != "1"
+                or self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")):
+            return self.send(403, {"error": "forbidden"})
+        try:
+            d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            res = run_claude(d)
+        except Exception as e:
+            return self.send(500, {"error": str(e)})
+        return self.send(400 if "error" in res else 200, res)
+
+    def do_POST(self):
+        """Claude Code hooks (curl from settings.json); refused for browser pages, which send Origin."""
+        if urlparse(self.path).path == "/api/run":
+            return self.run_post()
+        fn = HOOKS.get(urlparse(self.path).path)
+        if not fn or self.headers.get("Origin"):
+            return self.send(404, {"error": "not found"})
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            res = fn(body)
+        except Exception as e:
+            return self.send(500, {"error": str(e)})
+        return self.send(200, res if res is not None else b"")   # empty body = no decision
+
+
+HOOKS = {}   # path -> fn(hook input) -> hook output or None; bot.py registers its handlers here
 
 
 PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(os.environ.get("PORT", 4848))

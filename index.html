@@ -87,7 +87,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface-2)}
 .ltr{direction:ltr;unicode-bidi:isolate}
 .tag{display:inline-block;padding:0 8px;border-radius:6px;background:var(--surface-2);color:var(--ink-2);font-size:12px;margin:2px}
 .tag.ok{background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--ink)}
-input[type=search],select{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;min-width:220px}
+input[type=search],input[type=text],select{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;min-width:220px}
 .heat{display:grid;grid-template-columns:52px repeat(24,minmax(0,1fr));gap:2px;direction:ltr;font-size:11px}
 .heat div{aspect-ratio:1;border-radius:3px;background:var(--surface-2)}
 .heat .lab{background:none;aspect-ratio:auto;color:var(--ink-3);text-align:right;padding-right:6px;direction:rtl}
@@ -116,7 +116,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
   nav h1{display:none} nav button{white-space:nowrap;width:auto}
   main{padding:16px}
   .g2{grid-template-columns:1fr}
-  input[type=search],select{min-width:0;flex:1 1 140px}
+  input[type=search],input[type=text],select{min-width:0;flex:1 1 140px}
 }
 </style>
 </head>
@@ -147,7 +147,7 @@ const st = {tab:'overview', days:30, project:'', q:'', live:null};
 try { Object.assign(st, JSON.parse(localStorage.getItem('cd') || '{}')); } catch {}
 if (!TABS.some(t => t[0] === st.tab)) st.tab = 'overview';
 const $ = s => document.querySelector(s);
-const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme})); } catch {} };
+const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir})); } catch {} };
 const rq = () => st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
 
 // ---------- Jalali dates (Intl does Gregorian -> Jalali; the reverse is a short search)
@@ -278,8 +278,8 @@ function tips(l){
 function limitCards(l){
   const b = l.block || {};
   const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
-  if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}</div>${local}</div>`;
-  const stale = l.stale ? `<div class="card"><div class="small" style="color:var(--warn)">${esc(l.stale)}؛ آخرین داده ${ago(l.at)}</div></div>` : '';
+  if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>${local}</div>`;
+  const stale = l.stale ? `<div class="card"><div class="small" style="color:var(--warn)">${esc(l.stale)}؛ آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div></div>` : '';
   return stale + l.windows.map(w => {
     const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
     const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
@@ -393,22 +393,59 @@ async function sessionView(id){
   <div class="card mt chat"><h3>گفت‌وگو (${fa(s.items.length)} مورد)</h3>${items || '<div class="empty">خالی</div>'}</div>`;
 }
 
+const norm = p => String(p).toLowerCase().replace(/\\/g, '/');
+const runBtn = (cmd, dir='') => `<button class="back run" data-cmd="${esc(cmd)}" data-dir="${esc(dir)}" title="آماده کردن برای اجرا">▶</button>`;
+const skillCmd = s => '/' + (s.source === 'user' ? '' : s.source.split('@')[0] + ':') + s.path.split(/[\\/]/).pop() + ' ';   // invoked by folder name
+
 V.skills = async () => {
-  const [o, c] = await Promise.all([api('/api/overview?' + rq()), api('/api/config')]);
+  const [o, c, dirs] = await Promise.all([api('/api/overview?' + rq()), api('/api/config'), api('/api/dirs')]);
   const used = Object.fromEntries((await api('/api/overview?days=0')).skills);
   const count = n => used[n] ?? Object.entries(used).filter(([k]) => k.split(':').pop() === n).reduce((a,[,v]) => a+v, 0);
-  return `<div class="grid g2">
+  return `<div class="card" id="runCard"><h3>اجرای دستور</h3>
+    <div class="bar" style="margin:0">
+      <select id="rdir">${dirs.map(d => `<option ${d===st.runDir?'selected':''}>${esc(d)}</option>`).join('')}</select>
+      <input type="text" id="rcmd" dir="auto" style="flex:1 1 300px" placeholder="/نام‌مهارت آرگومان، یا هر دستور دیگر">
+      <button class="back" id="rgo">▶ اجرا در پنجره تازه</button></div>
+    <div class="small muted" id="rmsg">Claude Code در پنجره تازه و در پوشه انتخاب‌شده باز می‌شود و این دستور را اجرا می‌کند. دکمه ▶ کنار هر مهارت یا MCP دستورش را این‌جا می‌گذارد.</div></div>
+  <div class="grid g2 mt">
     <div class="card"><h3>مهارت‌ها و دستورهای اجراشده</h3>${hbars(o.skills.slice(0,15).map(([n,v]) => ({n, v})))}</div>
     <div class="card"><h3>سرورهای MCP (تعداد فراخوانی)</h3>${hbars(o.mcp.map(([n,v]) => ({n: n.length > 30 ? short(n, 14) : n, v})))}</div>
   </div>
   <div class="grid g2 mt">
     <div class="card"><h3>زیرعامل‌ها (Agent)</h3>${hbars(o.agents.map(([n,v]) => ({n, v})))}</div>
-    <div class="card"><h3>سرورهای MCP پیکربندی‌شده</h3>${table([['نام', m => `<span class="ltr">${esc(m.name)}</span>`],['دامنه', m => m.scope==='global'?'همه پروژه‌ها':`<span class="ltr small">${esc(m.scope)}</span>`],['نوع', m => esc(m.type)]], c.mcp)}</div>
+    <div class="card"><h3>سرورهای MCP پیکربندی‌شده</h3>${table([['نام', m => `<span class="ltr">${esc(m.name)}</span>`],['دامنه', m => m.scope==='global'?'همه پروژه‌ها':`<span class="ltr small">${esc(m.scope)}</span>`],['نوع', m => esc(m.type)], ['', m => runBtn(`از ابزارهای سرور MCP ${m.name} استفاده کن: `, m.scope === 'global' ? '' : m.scope)]], c.mcp)}</div>
   </div>
   <div class="card mt"><h3>مهارت‌های نصب‌شده (${fa(c.skills.length)})</h3>${table([
     ['نام', s => `<b class="ltr">${esc(s.name)}</b>`], ['منبع', s => s.source==='user' ? 'شخصی' : `<span class="ltr small">${esc(s.source)}</span>`],
     ['اجرا (کل دوره)', s => { const n = count(s.name) || count(s.path.split(/[\\/]/).pop()); return n ? `<span class="tag ok">${fa(n)} بار</span>` : '<span class="muted small">استفاده نشده</span>'; }],
-    ['توضیح', s => `<span class="small muted">${esc(short(s.description, 160))}</span>`]], c.skills)}</div>`;
+    ['توضیح', s => `<span class="small muted">${esc(short(s.description, 160))}</span>`], ['', s => runBtn(skillCmd(s))]], c.skills)}</div>`;
+};
+V.skills.after = () => {
+  const dir = $('#rdir'), cmd = $('#rcmd'), msg = $('#rmsg');
+  dir.onchange = () => { st.runDir = dir.value; save(); };
+  document.querySelectorAll('button.run').forEach(b => b.onclick = () => {
+    const want = b.dataset.dir && norm(b.dataset.dir);
+    if (want) {
+      let opt = [...dir.options].find(o => norm(o.value) === want);
+      if (!opt) { opt = new Option(b.dataset.dir, b.dataset.dir); dir.add(opt); }
+      dir.value = opt.value;
+    }
+    cmd.value = b.dataset.cmd;
+    $('#runCard').scrollIntoView({behavior: 'smooth', block: 'center'});
+    cmd.focus();
+  });
+  const go = async () => {
+    if (!dir.value) return msg.textContent = 'پوشه‌ای انتخاب نشده';
+    msg.textContent = 'در حال باز کردن…';
+    try {
+      const r = await fetch('/api/run', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-ClaudeDash': '1'},
+        body: JSON.stringify({cwd: dir.value, prompt: cmd.value})});
+      const d = await r.json();
+      msg.textContent = r.ok ? `پنجره Claude Code در ${dir.value} باز شد` : 'خطا: ' + (d.error || r.status);
+    } catch (e) { msg.textContent = 'خطا: ' + e.message; }
+  };
+  $('#rgo').onclick = go;
+  cmd.onkeydown = e => { if (e.key === 'Enter') go(); };
 };
 
 V.config = async () => {
