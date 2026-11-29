@@ -99,13 +99,13 @@ def main():
     if "--open" in sys.argv:
         webbrowser.open(server.URL)
     menu = pystray.Menu(
-        pystray.MenuItem("باز کردن داشبورد", lambda: webbrowser.open(server.URL), default=True),
-        pystray.MenuItem("گزارش در ربات (وقتی پشت سیستم نیستید)",
+        pystray.MenuItem("📊  باز کردن داشبورد", lambda: webbrowser.open(server.URL), default=True),
+        pystray.MenuItem("🔔  گزارش در ربات",
                          lambda: bot.set_alerts(not bot.state["alerts"], " (از آیکون کنار ساعت)"),
                          checked=lambda _: away(), enabled=bool(has_bot and bot.CHAT)),
-        pystray.MenuItem("شروع با ویندوز", lambda: set_startup(not startup()), checked=lambda _: startup()),
+        pystray.MenuItem("🚀  شروع با ویندوز", lambda: set_startup(not startup()), checked=lambda _: startup()),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("خروج", quit_app),
+        pystray.MenuItem("🚪  خروج", quit_app),
     )
     icon = pystray.Icon(NAME, image(away()), NAME, menu)
     threading.Thread(target=watch, args=(icon,), daemon=True).start()
