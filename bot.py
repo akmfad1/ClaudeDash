@@ -7,6 +7,7 @@ Only the chat_id in bot.json is served. Runs use `claude -p` with the stream-jso
 so every permission prompt of a run arrives here and is answered with Telegram buttons.
 Stdlib only; reuses the dashboard's parsing from server.py.
 """
+import ctypes
 import itertools
 import json
 import os
@@ -27,6 +28,7 @@ CFG = dash.read_json(dash.HERE / "bot.json")
 TOKEN, CHAT = CFG.get("token"), int(CFG.get("chat_id") or 0)
 IDLE_CLOSE = 30 * 60      # close a finished run's process after this long without a message
 ASK_TIMEOUT = 15 * 60     # unanswered permission prompts are denied after this long (hook: left to the app)
+AWAY_AFTER = float(CFG.get("away_minutes", 3)) * 60   # hooks use Telegram only after this long without keyboard/mouse
 DENY = {"behavior": "deny", "message": "The user denied this from Telegram."}
 
 FA = str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫")
@@ -37,6 +39,7 @@ state = {"run": None, "sessions": [], "projects": [], "own": set(),  # own: sess
          "alerts": dash.read_json(dash.LOCAL).get("alerts", True),   # unprompted reports (on while away)
          "target": None,   # ("new", cwd) or ("sid", session id): where the next plain message goes
          "draft": None,    # a task typed before a project was chosen
+         "held": None,     # (session id, text) waiting for "run it separately" on a session open idle in the app
          "last": None}     # the bot's last session, continued by a plain message when nothing else is open
 msg_session = {}          # telegram message_id -> Claude session id (reply to continue it)
 pending = {}              # key -> open permission prompt
@@ -244,7 +247,7 @@ def ask(run, request_id, r, sid=None, head=""):
     key = str(next(keys))
     name, inp, sid = r.get("display_name") or r.get("tool_name"), r.get("input") or {}, sid or run.sid
     p = pending[key] = {"run": run, "req": request_id, "input": inp, "sugg": r.get("permission_suggestions"),
-                        "msgs": {}, "t": time.time(), "done": threading.Event(), "out": None, "key": key}
+                        "msgs": {}, "t": time.time(), "done": threading.Event(), "out": None, "key": key, "sid": sid}
     if r.get("tool_name") == "AskUserQuestion" and inp.get("questions"):
         p.update(qs=inp["questions"], ans={}, picked={})
         for i, q in enumerate(p["qs"]):
@@ -330,11 +333,27 @@ def open_question():
     return next(((k, i) for k, p in pending.items() if "qs" in p for i in range(len(p["qs"])) if i not in p["ans"]), None)
 
 
+def idle_input():
+    """Seconds since the last keyboard or mouse input on this PC (0 when unknown: assume the user is there)."""
+    try:
+        li = (ctypes.c_uint32 * 2)(8, 0)   # LASTINPUTINFO {cbSize, dwTime}
+        if not ctypes.windll.user32.GetLastInputInfo(li):
+            return 0
+        return ((ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF) - li[1] & 0xFFFFFFFF) / 1000
+    except (AttributeError, OSError):
+        return 0
+
+
+def away():
+    """Reports are on and nobody has touched the PC for AWAY_AFTER: only then do the hooks wait on Telegram."""
+    return bool(CHAT) and state["alerts"] and idle_input() >= AWAY_AFTER
+
+
 def hook_request(d):
     """PermissionRequest hook of any Claude Code session (POST /api/hook/permission): ask in Telegram while
-    reports are on (away from the PC). None = no decision, so the app asks as usual."""
+    the user is away (see away()). None = no decision, so the app asks as usual."""
     sid = d.get("session_id")
-    if not (CHAT and state["alerts"]) or sid in state["own"] or d.get("hook_event_name") != "PermissionRequest":
+    if not away() or sid in state["own"] or d.get("hook_event_name") != "PermissionRequest":
         return None   # the bot's own runs already ask over stdio
     s = dash.INDEX.sessions.get(sid) or {}
     head = f"\n📁 {proj(d.get('cwd') or '')} · {short(s.get('title') or s.get('prompt') or str(sid)[:8], 50)} (برنامه Claude)"
@@ -357,7 +376,7 @@ def back_in_app(path, pos):
 
 def stop_hook(d):
     """Stop hook of any Claude Code session (POST /api/hook/stop): hand the open session the Telegram messages
-    queued for it, and while reports are on wait for one, so it goes on in the app. None = stop as usual."""
+    queued for it, and while the user is away wait for one, so it goes on in the app. None = stop as usual."""
     sid = d.get("session_id")
     if not CHAT or sid in state["own"]:
         return None
@@ -370,15 +389,19 @@ def stop_hook(d):
             (i["text"] for i in reversed(dash.conversation(path) if path else []) if i["k"] == "assistant"), "")
         send(f"✅ {name}:\n{reply or 'کار تمام شد.'}", sid)
     with inbox_cv:
-        if not inbox.get(sid) and state["alerts"]:
+        if not inbox.get(sid) and away():
             listening.add(sid)
-            send(f"⏸ نشست {name} منتظر شماست؛ تا {dur(ASK_TIMEOUT)} به این پیام پاسخ دهید تا همان نشست در"
-                 " برنامه Claude ادامه دهد.", sid)
+            text = (f"⏸ نشست {name} منتظر شماست؛ تا {dur(ASK_TIMEOUT)} به این پیام پاسخ دهید تا همان نشست در"
+                    " برنامه Claude ادامه دهد.")
+            mid = send(text, sid)
             path, end = d.get("transcript_path"), time.time() + ASK_TIMEOUT
             pos = Path(path).stat().st_size if path and Path(path).exists() else None
-            while not inbox.get(sid) and state["alerts"] and time.time() < end and not back_in_app(path, pos):
+            while not inbox.get(sid) and away() and time.time() < end and not back_in_app(path, pos):
                 inbox_cv.wait(3)
             listening.discard(sid)
+            if mid and not inbox.get(sid):
+                tg("editMessageText", chat_id=CHAT, message_id=mid, text=text + "\n\n⏹ انتظار تمام شد (برگشتید یا زمانش"
+                   " گذشت)؛ نوبت نشست در برنامه Claude بسته شد.")
             if back_in_app(path, pos):
                 return None   # leave Telegram messages queued for the end of the turn the user started there
         texts = inbox.pop(sid, [])
@@ -408,8 +431,8 @@ def cmd_help(_=""):
          "• ادامه: 💬 نشست‌ها، یک نشست را بزنید و پیامتان را بنویسید؛ یا به هر پیام آن نشست پاسخ دهید.\n"
          "• پیام ساده به اجرای باز، یا اگر بسته است به آخرین نشست ربات می‌رود.\n"
          "• 📊 وضعیت: کار فعلی، اجازه‌های منتظر و نشست‌های فعال دیگر.\n"
-         "• 🔔 گزارش: وقتی از پشت سیستم می‌روید روشن کنید (محدودیت‌ها و نشست‌های تمام‌شده یا منتظر)؛"
-         " از آیکون کنار ساعت هم می‌شود.\n\n"
+         "• 🔔 گزارش: محدودیت‌ها و ریست؛ و وقتی چند دقیقه با سیستم کار نکنید، اجازه‌ها، پرسش‌ها و پایان کار نشست‌های"
+         " برنامه Claude هم این‌جا می‌آید. از آیکون کنار ساعت هم روشن و خاموش می‌شود.\n\n"
          "دستورها: /status /sessions /projects /usage /today /stop /alerts\n"
          "/new <شماره پروژه یا مسیر> <دستور> · /continue <شماره یا شناسه نشست> <پیام>", reply_markup=MAIN_KB)
 
@@ -442,9 +465,16 @@ def cmd_sessions(_=""):
     state["sessions"] = [s["id"] for s in rows]
     if not rows:
         return send("نشستی نیست")
-    send("نشست‌های اخیر؛ یکی را بزنید تا وضعیتش را ببینید و ادامه دهید:",
-         **kb([[(f"{fa(i)}. {short(s['title'] or s['prompt'] or s['id'], 38)} · {proj(s['projectName'])} · {ago(s['last'])}",
-                 "c:" + s["id"])] for i, s in enumerate(rows, 1)]))
+    opened = dash.open_sessions()
+    send("نشست‌های اخیر (🟢 در کار، ⚪ باز و بی‌کار در برنامه Claude)؛ یکی را بزنید تا وضعیتش را ببینید و ادامه دهید:",
+         **kb([[(f"{fa(i)}. {icon(s['id'], opened.get(s['id']))} {short(title(s['id'], opened), 38)} · {proj(s['projectName'])}"
+                 f" · {ago(s['last'])}", "c:" + s["id"])] for i, s in enumerate(rows, 1)]))
+
+
+def title(sid, opened=None):
+    """The session's name in the app when it is open there, else its title or first prompt."""
+    s = dash.INDEX.sessions.get(sid) or {}
+    return ((opened or {}).get(sid) or {}).get("name") or s.get("title") or s.get("prompt") or sid[:8]
 
 
 def project_list():
@@ -466,10 +496,15 @@ def alive(run):
     return bool(run) and run.proc.poll() is None
 
 
-def run_state(run):
-    waits = [p for p in pending.values() if p["run"] is run]
+def waiting_on(waits):
     if waits:
         return "❓ منتظر جواب پرسش (پیام بالا)" if any("qs" in p for p in waits) else "🔐 منتظر اجازه شما (پیام بالا)"
+
+
+def run_state(run):
+    w = waiting_on([p for p in pending.values() if p["run"] is run])
+    if w:
+        return w
     if run.busy:
         return (f"🟢 در حال کار · {dur(time.time() - run.started)} · {fa(run.ntools)} ابزار"
                 + (f"\n   آخرین: {short(run.last_tool, 90)}" if run.last_tool else ""))
@@ -480,17 +515,23 @@ def idle_sec(s):
     return time.time() - max((Path(f).stat().st_mtime for f in s["files"] if Path(f).exists()), default=0)
 
 
-def working(s):
-    """A turn is under way elsewhere: written to recently and not yet closed by an end-of-turn entry."""
-    main = [f for f in s["files"] if "subagents" not in Path(f).parts and Path(f).exists()]
-    if idle_sec(s) >= 120 or not main:
-        return False
-    last = None
-    for d in dash.iter_json(main[0], tail_bytes=100_000):
-        if d.get("type") in ("user", "assistant", "system"):
-            last = d
-    m = (last or {}).get("message") or {}
-    return not last or not (last.get("subtype") == "stop_hook_summary" or m.get("stop_reason") == "end_turn")
+def icon(sid, o):
+    """One mark for a session open in the app (o from dash.open_sessions()); "" when it is closed."""
+    if sid in listening or any(p["sid"] == sid for p in pending.values()):
+        return "⏸" if sid in listening else "🔐"
+    return "" if not o else "⚪" if o["status"] == "idle" else "🟢"
+
+
+def app_state(sid, o):
+    """Status line of a session that is not the bot's run: waiting on Telegram, working or idle in the app, or closed."""
+    w = waiting_on([p for p in pending.values() if not p["run"] and p["sid"] == sid])
+    if w or sid in listening:
+        return w or "⏸ در برنامه Claude منتظر پیام تلگرام شماست"
+    if not o:
+        return None
+    since = dur(time.time() - o["since"])
+    return (f"⚪ در برنامه Claude باز و بی‌کار · {since}" if o["status"] == "idle"
+            else f"🟢 در برنامه Claude در حال کار · {since}؛ پیامتان در پایان این نوبت به آن داده می‌شود")
 
 
 def session_card(sid):
@@ -499,17 +540,12 @@ def session_card(sid):
         return "این نشست پیدا نشد"
     main = [f for f in s["files"] if "subagents" not in Path(f).parts]
     items = dash.conversation(main[0]) if main else []
-    run = state["run"]
-    if alive(run) and run.sid == sid:
-        st = run_state(run)
-    else:
-        idle = idle_sec(s)
-        st = ("⏸ در برنامه Claude باز است و منتظر پیام شماست" if sid in listening
-              else "🟢 در برنامه Claude در حال کار است؛ پیامتان در پایان این نوبت به آن داده می‌شود" if working(s)
-              else f"⚪ آخرین فعالیت {dur(idle)} پیش")
+    run, o = state["run"], dash.open_sessions().get(sid)
+    st = (run_state(run) if alive(run) and run.sid == sid
+          else app_state(sid, o) or f"⚫ بسته · آخرین فعالیت {dur(idle_sec(s))} پیش")
     tool = next((i for i in reversed(items) if i["k"] == "tool"), None)
     text = next((i for i in reversed(items) if i["k"] == "assistant"), None)
-    lines = [f"💬 {short(s['title'] or s['prompt'] or sid, 70)}",
+    lines = [f"💬 {short((o or {}).get('name') or s['title'] or s['prompt'] or sid, 70)}",
              f"📁 {proj(s['projectName'])} · {sid[:8]} · {usd(s['cost'])}", st]
     if tool:
         lines.append(f"⚙ آخرین ابزار: {short(tool['name'] + ' ' + tool['text'], 100)}")
@@ -530,11 +566,12 @@ def cmd_status(_=""):
         lines.append("✍️ پیام بعدی: " + (f"کار تازه در {proj(t[1])}" if t[0] == "new" else f"ادامه نشست {t[1][:8]}"))
     elif not alive(run) and state["last"]:
         lines.append(f"✍️ پیام بعدی: ادامه آخرین نشست ربات ({state['last'][:8]})")
-    act = [a for a in dash.live(30)["active"] if not (alive(run) and a["id"] == run.sid)][:8]
+    opened = dash.open_sessions()
+    act = sorted(((k, o) for k, o in opened.items() if not (alive(run) and k == run.sid)), key=lambda x: -x[1]["since"])[:8]
     if act:
-        lines.append("\nنشست‌های فعال دیگر (برای وضعیت و ادامه بزنید):")
-        rows += [[(f"{'🟢' if a['idleSec'] < 120 else '⚪'} {short(a['title'], 36)} · {proj(a['project'])} · {dur(a['idleSec'])}",
-                   "c:" + a["id"])] for a in act]
+        lines.append("\nنشست‌های باز در برنامه Claude (🟢 در کار، ⚪ بی‌کار، 🔐 منتظر اجازه، ⏸ منتظر پیام؛ بزنید):")
+        rows += [[(f"{icon(k, o)} {short(title(k, opened), 36)} · {proj(o['cwd'])} · {dur(time.time() - o['since'])}",
+                   "c:" + k)] for k, o in act]
     send("\n".join(lines), **kb(rows))
 
 
@@ -579,21 +616,36 @@ def cmd_continue(args):
     continue_session(sid, text.strip())
 
 
-def continue_session(sid, text):
+def continue_session(sid, text, force=False):
     run = state["run"]
     if run and run.sid == sid and run.proc.poll() is None:
         return run.say(text)
     s = dash.INDEX.sessions.get(sid)
     if not s:
         return send("این نشست پیدا نشد")
+    o = None if sid in state["own"] else dash.open_sessions().get(sid)
     with inbox_cv:
         waiting = sid in listening
-        if waiting or (sid not in state["own"] and working(s)):   # open in the app: its Stop hook takes it
+        if waiting or (o and o["status"] != "idle"):   # open in the app and working: its Stop hook takes it
             inbox.setdefault(sid, []).append(text)
             inbox_cv.notify_all()
             return send("📨 به نشست باز در برنامه Claude داده شد." if waiting else
                         "📥 نشست در برنامه Claude در کار است؛ پیام در پایان همین نوبت به آن داده می‌شود.", sid)
+    if o and not force:
+        state["held"] = (sid, text)
+        return send("⚪ این نشست در برنامه Claude باز و بی‌کار است؛ پیام تلگرام فقط به نشستی می‌رسد که در کار است یا منتظر"
+                    " تلگرام مانده. در یک اجرای جدا (--resume) ادامه بدهم؟ آن‌وقت دو برنامه در یک نشست می‌نویسند.", sid,
+                    **kb([[("▶️ اجرای جدا", "h:y"), ("✖️ نه", "h:n")]]))
     start(s["cwd"], text, resume=sid)
+
+
+def on_held(choice):
+    held, state["held"] = state["held"], None
+    if not held:
+        return send("پیامی منتظر نیست")
+    if choice == "y":
+        return continue_session(*held, force=True)
+    send("ادامه داده نشد. پیام شما:\n" + held[1])
 
 
 def cmd_stop(_=""):
@@ -609,7 +661,8 @@ def set_alerts(on, where=""):
     dash.save_local(alerts=on)
     with inbox_cv:
         inbox_cv.notify_all()   # reports off = back at the PC: let waiting Stop hooks end their sessions' turns
-    send(("🔔 گزارش‌ها روشن شد: محدودیت‌ها و ریست، و نشست‌هایی که تمام شده یا منتظر شما هستند." if on
+    send((f"🔔 گزارش‌ها روشن شد: محدودیت‌ها و ریست؛ و وقتی {fa(AWAY_AFTER / 60)} دقیقه با سیستم کار نکنید، اجازه‌ها،"
+          " پرسش‌ها و پایان کار نشست‌های برنامه Claude." if on
           else "🔕 گزارش‌ها خاموش شد؛ فقط جواب کارهایی که از ربات می‌دهید می‌آید.") + where)
 
 
@@ -627,7 +680,7 @@ BUTTONS = {"📊 وضعیت": cmd_status, "💬 نشست‌ها": cmd_sessions, 
            "⏹ توقف": cmd_stop, "📈 مصرف": cmd_usage, "🔔 گزارش": cmd_alerts, "❓ راهنما": cmd_help}
 MAIN_KB = {"keyboard": [[{"text": b} for b in list(BUTTONS)[:3]], [{"text": b} for b in list(BUTTONS)[3:]]],
            "resize_keyboard": True, "is_persistent": True}
-CALLBACKS = {"c": on_session, "n": on_project, "x": cmd_stop}
+CALLBACKS = {"c": on_session, "n": on_project, "x": cmd_stop, "h": on_held}
 
 
 def handle(u):
@@ -688,7 +741,16 @@ def handle(u):
 seen_reset = {}
 
 
-def alerts(seen, idle, first):
+def finished(last):
+    """Tell the user, while away, about app sessions that just went from working to idle."""
+    opened = dash.open_sessions()
+    for k, o in opened.items():
+        was, last[k] = last.get(k), o["status"]
+        if was and was != "idle" and o["status"] == "idle" and k not in state["own"] and k not in listening and away():
+            send(f"✅ نشست «{short(title(k, opened), 60)}» ({proj(o['cwd'])}) در برنامه Claude کارش تمام شد و منتظر شماست.", k)
+
+
+def alerts(seen):
     l = dash.plan_limits()
     for w in l.get("windows", []):
         name, reset = LIMIT_NAMES.get(w["kind"], w["kind"]), (w.get("resetsAt") or "")[:16]
@@ -700,17 +762,10 @@ def alerts(seen, idle, first):
         if prev and prev[0] != reset and prev[1] >= 80:
             send(f"🔄 محدودیت {name} ریست شد ({fa(w['pct'])}٪).")
         seen_reset[w["kind"]] = (reset, w["pct"] or 0)
-    for a in dash.live(15)["active"]:
-        if a["id"] in state["own"] or a["id"] in listening or idle.get(a["id"]) == a["mtime"] or not 120 <= a["idleSec"] < 900:
-            continue
-        idle[a["id"]] = a["mtime"]
-        if not first:
-            send(f"💤 نشست «{short(a['title'], 60)}» ({proj(a['project'])}) {dur(a['idleSec'])} است کاری نکرده؛"
-                 " تمام شده یا منتظر شماست.", a["id"])
 
 
 def ticker():
-    seen, idle, n = set(), {}, 0
+    seen, last, n = set(), {}, 0
     while True:
         time.sleep(5)
         try:
@@ -724,9 +779,11 @@ def ticker():
             for k, p in list(pending.items()):
                 if p["run"] and time.time() - p["t"] > ASK_TIMEOUT:   # hook prompts time out in hook_request
                     answer(k, "d", "⌛ بی‌پاسخ ماند؛ رد شد")
-            if n % 12 == 0 and state["alerts"]:
-                dash.INDEX.refresh()
-                alerts(seen, idle, first=n == 0)
+            if state["alerts"]:
+                finished(last)
+                if n % 12 == 0:
+                    dash.INDEX.refresh()
+                    alerts(seen)
             n += 1
         except Exception as e:  # keep the bot alive
             log(f"ticker: {e}")

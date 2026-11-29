@@ -1,5 +1,6 @@
 {
   "token": "توکن BotFather را این‌جا بگذارید",
   "chat_id": 0,
-  "model": ""
+  "model": "",
+  "away_minutes": 3
 }

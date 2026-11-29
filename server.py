@@ -6,6 +6,7 @@ machine) and serves a Persian RTL page plus a small JSON API on 127.0.0.1.
 
     python server.py [--port 4848] [--open]
 """
+import ctypes
 import json
 import os
 import re
@@ -610,6 +611,37 @@ def live(minutes=30):
     events.sort(key=lambda e: e["t"], reverse=True)
     active.sort(key=lambda a: -a["mtime"])
     return {"active": active, "events": events[:80]}
+
+
+def proc_started(pid):
+    """Creation time (FILETIME) of a running process on Windows, or None when it has exited or is unknown."""
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.OpenProcess.restype = ctypes.c_void_p
+        h = k32.OpenProcess(0x1000, False, int(pid))   # PROCESS_QUERY_LIMITED_INFORMATION
+    except (AttributeError, OSError, ValueError):
+        return None
+    if not h:
+        return None
+    try:
+        t, code = [ctypes.c_ulonglong() for _ in range(4)], ctypes.c_ulong()
+        ok = k32.GetProcessTimes(ctypes.c_void_p(h), *map(ctypes.byref, t)) and \
+            k32.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code))
+        return t[0].value if ok and code.value == 259 else None   # 259 = STILL_ACTIVE
+    finally:
+        k32.CloseHandle(ctypes.c_void_p(h))
+
+
+def open_sessions():
+    """Sessions whose Claude Code process is running, from the record each one keeps in ~/.claude/sessions/<pid>.json:
+    id -> {cwd, name (as in the app), status ("busy" / "idle"), since (epoch s of the last status change)}."""
+    out = {}
+    for f in (CLAUDE / "sessions").glob("*.json"):
+        d = read_json(f)
+        if d.get("sessionId") and d.get("pid") and str(proc_started(d["pid"])) == str(d.get("procStart")):
+            out[d["sessionId"]] = {"cwd": d.get("cwd") or "", "name": d.get("name") or "", "status": d.get("status"),
+                                   "since": (d.get("statusUpdatedAt") or d.get("startedAt") or 0) / 1000}
+    return out
 
 
 # ---------------------------------------------------------------- http
