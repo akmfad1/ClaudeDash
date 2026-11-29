@@ -303,10 +303,15 @@ V.overview = async () => {
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
   if (st.tab === 'overview') $('#updated').textContent = l.stale?.includes('(429)') ? `آخرین به‌روزرسانی: ${tf.format(new Date(l.at))} (${ago(l.at)})` : '';
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
+  const adv = o.models.filter(m => m.advisor), advSum = k => adv.reduce((a, m) => a + m[k], 0), advModel = o.defaults.advisorModel;
+  const advisor = `<div style="margin-bottom:8px"><span class="dot" style="background:${advModel ? 'var(--good)' : 'var(--ink-3)'}"></span>
+    مشاور: <b>${advModel ? 'روشن' : 'خاموش'}</b>${advModel ? ` <span class="tag ltr">${esc(advModel)}</span>` : ''}
+    <span class="small muted">· مدل پیش‌فرض: <span class="ltr">${esc(o.defaults.model || 'حساب')}</span></span>
+    <div class="small muted">${adv.length ? `در این بازه: ${fa(advSum('calls'))} فراخوانی · ${tok(advSum('total'))} توکن · ${usd(advSum('cost'))} (${fa(r.cost ? advSum('cost') / r.cost * 100 : 0, 1)}٪ هزینه)` : 'در این بازه فراخوانی مشاور نبوده'}</div></div>`;
   return `
   <div class="grid g2">
     <div class="grid g2s">${limitCards(l)}</div>
-    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3>${l.renewsAt ? `<div class="small muted">تمدید بعدی پلن: ${when(l.renewsAt)} (${dur(new Date(l.renewsAt) - Date.now())} دیگر)</div>` : ''}<ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
+    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3>${l.renewsAt ? `<div class="small muted">تمدید بعدی پلن: ${when(l.renewsAt)} (${dur(new Date(l.renewsAt) - Date.now())} دیگر)</div>` : ''}${advisor}<ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
   </div>
   <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
@@ -323,7 +328,7 @@ V.overview = async () => {
     <div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.slice(0, 10).map(([n,v]) => ({n, v})))}</div>
   </div>
   <div class="grid g2 mt">
-    <div class="card"><h3>مدل‌ها (سهم توکن)</h3><div class="small muted">پیش‌فرض اکنون: <span class="ltr">${esc(o.defaults.model || 'حساب')}</span> · مشاور: <span class="ltr">${esc(o.defaults.advisorModel || 'خاموش')}</span></div>${hbars(o.models.map(m => ({n:m.model + (m.advisor ? ':adv' : ''), label:modelName(m.model) + (m.advisor ? ' · مشاور' : ''), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
+    <div class="card"><h3>مدل‌ها (سهم توکن)</h3>${hbars(o.models.map(m => ({n:m.model + (m.advisor ? ':adv' : ''), label:modelName(m.model) + (m.advisor ? ' · مشاور' : ''), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
       <table class="mt"><tr><th>مدل</th><th>درخواست</th><th>توکن</th><th>هزینه</th></tr>${o.models.map(m => `<tr><td>${esc(modelName(m.model))}${advTag(m)}</td><td>${fa(m.calls)}</td><td>${tok(m.total)}</td><td>${usd(m.cost)}</td></tr>`).join('')}</table>
       ${o.models.some(m=>!m.known)?'<div class="small muted mt">؟ = قیمت این مدل در pricing.json نیست</div>':''}</div>
     <div class="card"><h3>ترکیب توکن‌ها</h3>
