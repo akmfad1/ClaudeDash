@@ -380,21 +380,23 @@ def stop_hook(d):
     sid = d.get("session_id")
     if not CHAT or sid in state["own"]:
         return None
-    s = dash.INDEX.sessions.get(sid) or {}
-    name = f"«{short(s.get('title') or s.get('prompt') or str(sid)[:8], 60)}» ({proj(d.get('cwd') or '')})"
-    if sid in relayed:
-        relayed.discard(sid)
-        path = d.get("transcript_path")
-        reply = d.get("last_assistant_message") or next(
-            (i["text"] for i in reversed(dash.conversation(path) if path else []) if i["k"] == "assistant"), "")
-        send(f"✅ {name}:\n{reply or 'کار تمام شد.'}", sid)
+    name = f"«{short(title(str(sid), dash.open_sessions()), 60)}» ({proj(d.get('cwd') or '')})"
+    path, was = d.get("transcript_path"), sid in relayed   # was: this turn answered a Telegram message
+    relayed.discard(sid)
+    wait = not inbox.get(sid) and away()
+    reply = (d.get("last_assistant_message") or next(
+        (i["text"] for i in reversed(dash.conversation(path) if path else []) if i["k"] == "assistant"), "")
+             if was or wait else "")
     with inbox_cv:
-        if not inbox.get(sid) and away():
+        if was and not (wait and not inbox.get(sid)):
+            send(f"✅ {name}:\n{reply or 'کار تمام شد.'}", sid)
+        if wait and not inbox.get(sid):
             listening.add(sid)
-            text = (f"⏸ نشست {name} منتظر شماست؛ تا {dur(ASK_TIMEOUT)} به این پیام پاسخ دهید تا همان نشست در"
-                    " برنامه Claude ادامه دهد.")
+            text = ((f"✅ {name}:\n{reply[:3000] or 'کار تمام شد.'}\n\n" if was
+                     else f"⏸ {name}\n🗨 {short(reply, 600) or 'کار تمام شد.'}\n\n")
+                    + f"⏸ منتظر شماست؛ تا {dur(ASK_TIMEOUT)} به این پیام پاسخ دهید تا همان نشست در برنامه Claude ادامه دهد.")
             mid = send(text, sid)
-            path, end = d.get("transcript_path"), time.time() + ASK_TIMEOUT
+            end = time.time() + ASK_TIMEOUT
             pos = Path(path).stat().st_size if path and Path(path).exists() else None
             while not inbox.get(sid) and away() and time.time() < end and not back_in_app(path, pos):
                 inbox_cv.wait(3)
@@ -546,7 +548,9 @@ def session_card(sid):
     tool = next((i for i in reversed(items) if i["k"] == "tool"), None)
     text = next((i for i in reversed(items) if i["k"] == "assistant"), None)
     lines = [f"💬 {short((o or {}).get('name') or s['title'] or s['prompt'] or sid, 70)}",
-             f"📁 {proj(s['projectName'])} · {sid[:8]} · {usd(s['cost'])}", st]
+             f"📁 {proj(s['projectName'])} · {sid[:8]} · {usd(s['cost'])}",
+             f"🧠 {'، '.join(m for m, _ in s['models'].most_common(2)) or '—'} · {tok(s['tokens'])} توکن · {fa(s['turns'])} نوبت",
+             st]
     if tool:
         lines.append(f"⚙ آخرین ابزار: {short(tool['name'] + ' ' + tool['text'], 100)}")
     if text:
@@ -577,7 +581,36 @@ def cmd_status(_=""):
 
 def on_session(sid):
     state["target"] = ("sid", sid)
-    send(session_card(sid) + "\n\n✍️ پیام بعدی شما این نشست را ادامه می‌دهد.", sid, **kb([[("🔄 به‌روز کن", "c:" + sid)]]))
+    send(session_card(sid) + "\n\n✍️ پیام بعدی شما این نشست را ادامه می‌دهد.", sid,
+         **kb([[("🔄 به‌روز کن", "c:" + sid), ("📜 پیام‌های اخیر", f"m:{sid}:0")]]))
+
+
+def on_history(ref, per=6):
+    """The session's recent messages, `per` at a time from the end (page 0 = newest); runs of tools fold into one line."""
+    sid, _, page = ref.rpartition(":")
+    page, s = int(page or 0), dash.INDEX.sessions.get(sid)
+    if not s:
+        return send("این نشست پیدا نشد")
+    main = [f for f in s["files"] if "subagents" not in Path(f).parts]
+    rows = []
+    for i in dash.conversation(main[0]) if main else []:
+        if i["k"] == "tool":
+            if rows and rows[-1][0] == "tool":
+                rows[-1][1].append(i["name"])
+            else:
+                rows.append(("tool", [i["name"]]))
+        elif i["k"] in ("user", "assistant"):
+            rows.append((i["k"], i["text"]))
+    end = len(rows) - page * per
+    shown = rows[max(0, end - per):max(0, end)]
+    if not shown:
+        return send("پیام دیگری نیست")
+    lines = [f"⚙ {fa(len(v))} ابزار: {short('، '.join(dict.fromkeys(v)), 120)}" if k == "tool"
+             else ("👤 " + short(v, 300) if k == "user" else "🤖 " + short(v, 500)) for k, v in shown]
+    nav = ([("⬅️ قدیمی‌تر", f"m:{sid}:{page + 1}")] if end > per else []) + \
+          ([("➡️ تازه‌تر", f"m:{sid}:{page - 1}")] if page else []) + [("ℹ️ کارت نشست", "c:" + sid)]
+    send(f"📜 {short(title(sid), 50)} · {fa(max(0, end - per) + 1)} تا {fa(end)} از {fa(len(rows))}\n\n"
+         + "\n\n".join(lines), sid, **kb([nav]))
 
 
 def on_project(i):
@@ -680,7 +713,7 @@ BUTTONS = {"📊 وضعیت": cmd_status, "💬 نشست‌ها": cmd_sessions, 
            "⏹ توقف": cmd_stop, "📈 مصرف": cmd_usage, "🔔 گزارش": cmd_alerts, "❓ راهنما": cmd_help}
 MAIN_KB = {"keyboard": [[{"text": b} for b in list(BUTTONS)[:3]], [{"text": b} for b in list(BUTTONS)[3:]]],
            "resize_keyboard": True, "is_persistent": True}
-CALLBACKS = {"c": on_session, "n": on_project, "x": cmd_stop, "h": on_held}
+CALLBACKS = {"c": on_session, "n": on_project, "x": cmd_stop, "h": on_held, "m": on_history}
 
 
 def handle(u):
