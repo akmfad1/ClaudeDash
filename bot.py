@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import server as dash
@@ -771,7 +771,7 @@ def handle(u):
 
 # ---------------------------------------------------------------- background checks
 
-seen_reset = {}
+seen_reset = {}   # kind -> (reset time of the current window, last pct)
 
 
 def finished(last):
@@ -784,17 +784,20 @@ def finished(last):
 
 
 def alerts(seen):
-    l = dash.plan_limits()
-    for w in l.get("windows", []):
-        name, reset = LIMIT_NAMES.get(w["kind"], w["kind"]), (w.get("resetsAt") or "")[:16]
+    for w in dash.plan_limits().get("windows", []):
+        kind, reset, pct = w["kind"], dash.parse_ts(w.get("resetsAt")), w["pct"] or 0
+        name, prev = LIMIT_NAMES.get(kind, kind), seen_reset.get(kind)
+        # the API's reset time wobbles by a second (19:29:59 / 19:30:00): only a big jump is a new window
+        new = prev and (abs(reset - prev[0]) > timedelta(hours=1) if reset and prev[0] else reset != prev[0])
+        if new:
+            seen.difference_update({(kind, 80), (kind, 95)})
+            if prev[1] >= 80:
+                send(f"🔄 محدودیت {name} ریست شد ({fa(pct)}٪).")
         for th in (80, 95):
-            if w["pct"] is not None and w["pct"] >= th and (w["kind"], reset, th) not in seen:
-                seen.add((w["kind"], reset, th))
-                send(f"⚠️ محدودیت {name} به {fa(w['pct'])}٪ رسید · ریست {when(w['resetsAt'])}")
-        prev = seen_reset.get(w["kind"])
-        if prev and prev[0] != reset and prev[1] >= 80:
-            send(f"🔄 محدودیت {name} ریست شد ({fa(w['pct'])}٪).")
-        seen_reset[w["kind"]] = (reset, w["pct"] or 0)
+            if pct >= th and (kind, th) not in seen:
+                seen.add((kind, th))
+                send(f"⚠️ محدودیت {name} به {fa(pct)}٪ رسید · ریست {when(w['resetsAt'])}")
+        seen_reset[kind] = (reset if new or not prev else prev[0], pct)
 
 
 def ticker():
