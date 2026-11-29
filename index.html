@@ -141,14 +141,14 @@ const TABS = [
   ['overview','نمای کلی'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],
   ['skills','مهارت‌ها و MCP'],['config','پیکربندی'],['live','زنده'],
 ];
-const RANGES = [[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['c','دلخواه']];
+const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['c','دلخواه']];
 const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos'];
 const st = {tab:'overview', days:30, project:'', q:'', live:null};
 try { Object.assign(st, JSON.parse(localStorage.getItem('cd') || '{}')); } catch {}
 if (!TABS.some(t => t[0] === st.tab)) st.tab = 'overview';
 const $ = s => document.querySelector(s);
 const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir})); } catch {} };
-const rq = () => st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
+const rq = () => st.days === 't' ? `from=${iso(new Date())}&to=${iso(new Date())}` : st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
 
 // ---------- Jalali dates (Intl does Gregorian -> Jalali; the reverse is a short search)
 const jfmt = new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', {year:'numeric', month:'numeric', day:'numeric'});
@@ -317,6 +317,7 @@ V.overview = async () => {
   </div>
   <div class="grid g2 mt">
     <div class="card"><h3>مدل‌ها (سهم توکن)</h3>${hbars(o.models.map(m => ({n:m.model, label:modelName(m.model), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
+      <table class="mt"><tr><th>مدل</th><th>درخواست</th><th>توکن</th></tr>${o.models.map(m => `<tr><td>${esc(modelName(m.model))}</td><td>${fa(m.calls)}</td><td>${tok(m.total)}</td></tr>`).join('')}</table>
       ${o.models.some(m=>!m.known)?'<div class="small muted mt">؟ = قیمت این مدل در pricing.json نیست</div>':''}</div>
     <div class="card"><h3>ترکیب توکن‌ها</h3>
       ${hbars([['خواندن از کش',r.cacheRead],['نوشتن در کش',r.cacheWrite],['خروجی',r.output],['ورودی',r.input]].map(([n,v]) => ({n, v, txt:tok(v), tip:`${n}\n${fa(v)} توکن`})))}
@@ -473,6 +474,8 @@ V.live = async () => {
   const kind = {user:'پیام شما', assistant:'پاسخ', tool:'ابزار', error:'خطا'};
   return `<div class="bar"><span class="muted small">هر ۴ ثانیه تازه می‌شود · ۳۰ دقیقه اخیر · ${tf.format(new Date())}</span>
     <button class="back" id="pause">${st.paused ? '▶ ادامه' : '⏸ توقف'}</button></div>
+  <div class="card" style="margin-bottom:14px"><h3>مصرف مدل‌ها در ۳۰ دقیقه اخیر</h3>${l.models.length ? `<table><tr><th>مدل</th><th>فراخوانی</th><th>توکن</th><th>هزینه (دلار)</th></tr>${l.models.map(m =>
+      `<tr><td><span class="ltr">${esc(m.model)}</span>${m.advisor ? ' <span class="small muted">· مشاور</span>' : ''}</td><td>${fa(m.calls)}</td><td>${fa(m.total)}</td><td>${fa(m.cost, 2)}</td></tr>`).join('')}</table>` : '<div class="empty">در این بازه فراخوانی نبوده</div>'}</div>
   <div class="grid g2">
     <div class="card"><h3>نشست‌های فعال</h3>${l.active.length ? l.active.map(a => `<div style="padding:6px 0">
       <span class="dot" style="background:${a.idleSec < 120 ? 'var(--good)' : 'var(--ink-3)'}"></span>${esc(short(a.title, 60))}
@@ -510,7 +513,7 @@ $('#range').innerHTML = RANGES.map(([d,l]) => `<button data-d="${d}">${l}</butto
 $('#range').onclick = e => {
   const d = e.target.dataset.d;
   if (d == null) return;
-  st.days = d === 'c' ? 'c' : +d;
+  st.days = d === 'c' || d === 't' ? d : +d;
   if (d === 'c' && !st.from) { const t = new Date(); st.to = iso(t); t.setDate(t.getDate() - 29); st.from = iso(t); }
   save(); paintRange(); render();
 };

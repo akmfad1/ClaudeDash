@@ -143,6 +143,14 @@ def parse_file(path):
                 w5 = cc.get("ephemeral_5m_input_tokens", u.get("cache_creation_input_tokens", 0) - w1)
                 s["msgs"].append((mid, ts, model, u.get("input_tokens", 0), u.get("output_tokens", 0),
                                   w5, w1, u.get("cache_read_input_tokens", 0)))
+                # advisor calls are billed apart: they appear only in usage.iterations, not in the totals above
+                for n, it in enumerate(u.get("iterations") or []):
+                    if it.get("type") == "advisor_message":
+                        ac = it.get("cache_creation") or {}
+                        a1 = ac.get("ephemeral_1h_input_tokens", 0)
+                        a5 = ac.get("ephemeral_5m_input_tokens", it.get("cache_creation_input_tokens", 0) - a1)
+                        s["msgs"].append((f"{mid}:adv{n}", ts, norm_model(it.get("model")), it.get("input_tokens", 0),
+                                          it.get("output_tokens", 0), a5, a1, it.get("cache_read_input_tokens", 0)))
     return s
 
 
@@ -216,7 +224,7 @@ class Index:
                 dt = parse_ts(ts)
                 if dt:
                     msgs.append({"t": dt, "s": sid, "m": model, "i": i, "o": o, "w": w5 + w1, "r": r,
-                                 "tok": tok, "c": c, "sub": f["sub"]})
+                                 "tok": tok, "c": c, "sub": f["sub"], "adv": ":adv" in mid})
         msgs.sort(key=lambda m: m["t"])
         self.sessions, self.msgs = sessions, msgs
 
@@ -610,7 +618,13 @@ def live(minutes=30):
                         events.append(base | {"k": "assistant", "text": c["text"][:240]})
     events.sort(key=lambda e: e["t"], reverse=True)
     active.sort(key=lambda a: -a["mtime"])
-    return {"active": active, "events": events[:80]}
+    since = datetime.now().astimezone() - timedelta(minutes=minutes)
+    models = defaultdict(list)
+    for m in INDEX.msgs:
+        if m["t"] >= since:
+            models[(m["m"], m["adv"])].append(m)
+    models = sorted(({"model": k, "advisor": a, **tok_sum(v)} for (k, a), v in models.items()), key=lambda x: -x["cost"])
+    return {"active": active, "events": events[:80], "models": models}
 
 
 def proc_started(pid):
