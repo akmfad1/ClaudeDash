@@ -461,13 +461,29 @@ def config():
 
 # ---------------------------------------------------------------- plan limits
 
+LOCAL = HERE / "local.json"     # machine-local state (not in git): last good plan reading, bot alert switch
+
+
+def save_local(**kv):
+    LOCAL.write_text(json.dumps({**read_json(LOCAL), **kv}, ensure_ascii=False), "utf-8")
+
+
 _limits = {"until": 0, "v": None, "ok": None}
+_limits_lock = threading.Lock()
 
 
 def plan_limits():
     """5-hour / weekly plan usage as the Claude app shows it. The local OAuth token is sent only to
     api.anthropic.com (read-only, cached 2 minutes); it is never returned to the page. When a read
-    fails the last good reading is kept (with "stale"); a 429 waits Retry-After, at least 5 minutes."""
+    fails the last good reading is kept (with "stale", also across restarts via local.json);
+    a 429 waits Retry-After, at least 5 minutes."""
+    with _limits_lock:
+        if _limits["ok"] is None:
+            _limits["ok"] = read_json(LOCAL).get("limits")
+        return _plan_limits()
+
+
+def _plan_limits():
     if time.time() < _limits["until"]:
         return _limits["v"]
     ttl, oauth = 120, read_json(CREDS).get("claudeAiOauth") or {}
@@ -490,6 +506,7 @@ def plan_limits():
             v = {"plan": oauth.get("subscriptionType"), "windows": wins, "at": datetime.now().astimezone().isoformat(),
                  "extra": bool((j.get("extra_usage") or {}).get("is_enabled"))}
             _limits.update(until=time.time() + ttl, v=v, ok=v)
+            save_local(limits=v)
             return v
         except urllib.error.HTTPError as e:
             if e.code == 429:
@@ -609,22 +626,29 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(200 if res is not None else 404, res if res is not None else {"error": "not found"})
 
 
+PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(os.environ.get("PORT", 4848))
+URL = f"http://127.0.0.1:{PORT}/"
+
+
+def bind():
+    """The HTTP server on 127.0.0.1:PORT, or None when another copy already holds the port."""
+    ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"   # Windows would let a 2nd copy share the port
+    try:
+        return ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        return None
+
+
 def main():
-    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(os.environ.get("PORT", 4848))
     t0 = time.time()
     INDEX.refresh()
     print(f"Indexed {len(INDEX.sessions)} sessions / {len(INDEX.msgs)} API calls in {time.time() - t0:.1f}s")
-    url = f"http://127.0.0.1:{port}/"
-    print(f"ClaudeDash: {url}")
-    ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"   # Windows would let a 2nd copy share the port
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    except OSError:
-        if "--open" in sys.argv:
-            webbrowser.open(url)
-        sys.exit(f"ClaudeDash is already running on port {port}: {url}")
+    print(f"ClaudeDash: {URL}")
+    srv = bind()
     if "--open" in sys.argv:
-        webbrowser.open(url)
+        webbrowser.open(URL)
+    if not srv:
+        sys.exit(f"ClaudeDash is already running on port {PORT}: {URL}")
     srv.serve_forever()
 
 

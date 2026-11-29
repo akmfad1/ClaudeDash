@@ -32,9 +32,11 @@ FA = str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫")
 WEEKDAYS = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"]
 LIMIT_NAMES = {"session": "۵ ساعته", "weekly_all": "هفتگی", "weekly_opus": "هفتگی Opus", "weekly_sonnet": "هفتگی Sonnet"}
 
-state = {"run": None, "sessions": [], "projects": [], "alerts": True, "own": set(),  # own: sessions the bot ran
+state = {"run": None, "sessions": [], "projects": [], "own": set(),  # own: sessions the bot ran
+         "alerts": dash.read_json(dash.LOCAL).get("alerts", True),   # unprompted reports (on while away)
          "target": None,   # ("new", cwd) or ("sid", session id): where the next plain message goes
          "draft": None,    # a task typed before a project was chosen
+         "held": None,     # (session id, text) waiting for "continue anyway" on a session active elsewhere
          "last": None}     # the bot's last session, continued by a plain message when nothing else is open
 msg_session = {}          # telegram message_id -> Claude session id (reply to continue it)
 pending = {}              # key -> open permission prompt
@@ -153,7 +155,7 @@ class Run:
         self.proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        self.cwd, self.sid, self.busy, self.last = cwd, resume, True, time.time()
+        self.cwd, self.sid, self.busy, self.last, self.announced = cwd, resume, True, time.time(), False
         self.started, self.ntools, self.last_tool = time.time(), 0, ""
         self.tools, self.err, self.lock = [], deque(maxlen=10), threading.Lock()
         self.write({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize", "hooks": None}})
@@ -197,10 +199,12 @@ class Run:
             except ValueError:
                 continue
             t, sub = d.get("type"), d.get("parent_tool_use_id")
-            if t == "system" and d.get("subtype") == "init" and self.sid != d.get("session_id"):
+            if t == "system" and d.get("subtype") == "init" and (not self.announced or self.sid != d.get("session_id")):
+                verb = "↪️ ادامه" if self.sid == d.get("session_id") else "▶️ شروع"
                 self.sid = state["last"] = d.get("session_id")
+                self.announced = True
                 state["own"].add(self.sid)
-                send(f"▶️ شروع در {self.cwd}\nنشست {self.sid[:8]}", self.sid)
+                send(f"{verb} در {self.cwd}\nنشست {self.sid[:8]}", self.sid)
             elif t == "assistant" and not sub:
                 for c in d["message"].get("content") or []:
                     if c.get("type") == "tool_use":
@@ -234,13 +238,38 @@ class Run:
 def ask(run, request_id, r):
     key = str(next(keys))
     name, inp = r.get("display_name") or r.get("tool_name"), r.get("input") or {}
+    p = pending[key] = {"run": run, "req": request_id, "input": inp, "sugg": r.get("permission_suggestions"),
+                        "msgs": {}, "t": time.time()}
+    if r.get("tool_name") == "AskUserQuestion" and inp.get("questions"):
+        p.update(qs=inp["questions"], ans={}, picked={})
+        for i, q in enumerate(p["qs"]):
+            opts = "\n".join(f"{fa(j)}. {o.get('label')}" + (f" — {o['description']}" if o.get("description") else "")
+                             for j, o in enumerate(q.get("options") or [], 1))
+            text = (f"❓ {q.get('header') or 'پرسش'}\n{q.get('question')}\n\n{opts}\n\n"
+                    + ("چند گزینه را بزنید و بعد «تایید»، " if q.get("multiSelect") else "")
+                    + "یا جواب خود را بنویسید.")
+            p["msgs"][i] = (send(text, run.sid, reply_markup=question_kb(key, i)), text)
+        return
     text = f"🔐 اجازه برای {name}\n{describe(r.get('tool_name'), inp)}"
     row = [{"text": "✅ اجازه", "callback_data": f"p:{key}:a"}, {"text": "❌ رد", "callback_data": f"p:{key}:d"}]
     if r.get("permission_suggestions"):
         row.insert(1, {"text": "✅ همیشه در این نشست", "callback_data": f"p:{key}:s"})
-    mid = send(text, run.sid, reply_markup={"inline_keyboard": [row]})
-    pending[key] = {"run": run, "req": request_id, "input": inp, "sugg": r.get("permission_suggestions"),
-                    "mid": mid, "text": text, "t": time.time()}
+    p["msgs"][0] = (send(text, run.sid, reply_markup={"inline_keyboard": [row]}), text)
+
+
+def question_kb(key, i):
+    p = pending[key]
+    q, picked = p["qs"][i], p["picked"].get(i, set())
+    rows = [[{"text": ("☑ " if j in picked else "") + o.get("label", ""), "callback_data": f"q:{key}:{i}:{j}"}]
+            for j, o in enumerate(q.get("options") or [])]
+    rows.append(([{"text": "✔ تایید", "callback_data": f"q:{key}:{i}:ok"}] if q.get("multiSelect") else [])
+                + [{"text": "❌ نپرس", "callback_data": f"p:{key}:d"}])
+    return {"inline_keyboard": rows}
+
+
+def respond(p, resp):
+    p["run"].write({"type": "control_response",
+                    "response": {"subtype": "success", "request_id": p["req"], "response": resp}})
 
 
 def answer(key, choice, note=None):
@@ -253,12 +282,40 @@ def answer(key, choice, note=None):
             resp["updatedPermissions"] = p["sugg"]
     else:
         resp = {"behavior": "deny", "message": "The user denied this from Telegram."}
-    p["run"].write({"type": "control_response",
-                    "response": {"subtype": "success", "request_id": p["req"], "response": resp}})
+    respond(p, resp)
     verdict = note or {"a": "✅ اجازه داده شد", "s": "✅ اجازه داده شد (همیشه در این نشست)", "d": "❌ رد شد"}[choice]
-    if p["mid"]:
-        tg("editMessageText", chat_id=CHAT, message_id=p["mid"], text=p["text"][:3900] + "\n\n" + verdict)
+    for i, (mid, text) in p["msgs"].items():
+        if mid and i not in p.get("ans", {}):
+            tg("editMessageText", chat_id=CHAT, message_id=mid, text=text[:3900] + "\n\n" + verdict)
     return True
+
+
+def choose(key, i, pick=None, typed=None):
+    """An option button (pick = index or "ok") or a typed answer for question i of an AskUserQuestion prompt."""
+    p = pending.get(key)
+    if not p or "qs" not in p or i in p["ans"]:
+        return False
+    q, picked = p["qs"][i], p["picked"].setdefault(i, set())
+    labels = [o.get("label", "") for o in q.get("options") or []]
+    if typed is None and q.get("multiSelect") and pick != "ok":
+        picked ^= {pick}
+        tg("editMessageReplyMarkup", chat_id=CHAT, message_id=p["msgs"][i][0], reply_markup=question_kb(key, i))
+        return True
+    if typed is None and pick == "ok" and not picked:
+        return False
+    p["ans"][i] = typed or (", ".join(labels[j] for j in sorted(picked)) if pick == "ok" else labels[pick])
+    mid, text = p["msgs"][i]
+    tg("editMessageText", chat_id=CHAT, message_id=mid, text=text[:3900] + "\n\n✅ جواب: " + p["ans"][i])
+    if len(p["ans"]) == len(p["qs"]):
+        pending.pop(key, None)
+        answers = {p["qs"][k]["question"]: v for k, v in p["ans"].items()}
+        respond(p, {"behavior": "allow", "updatedInput": {**p["input"], "answers": answers}})
+    return True
+
+
+def open_question():
+    """(key, index) of the first unanswered AskUserQuestion question, for a typed answer."""
+    return next(((k, i) for k, p in pending.items() if "qs" in p for i in range(len(p["qs"])) if i not in p["ans"]), None)
 
 
 def start(cwd, prompt, resume=None):
@@ -279,7 +336,9 @@ def cmd_help(_=""):
          "• کار تازه: دستور را بنویسید و پروژه را انتخاب کنید (یا اول 📁 پروژه‌ها).\n"
          "• ادامه: 💬 نشست‌ها، یک نشست را بزنید و پیامتان را بنویسید؛ یا به هر پیام آن نشست پاسخ دهید.\n"
          "• پیام ساده به اجرای باز، یا اگر بسته است به آخرین نشست ربات می‌رود.\n"
-         "• 📊 وضعیت: کار فعلی، اجازه‌های منتظر و نشست‌های فعال دیگر.\n\n"
+         "• 📊 وضعیت: کار فعلی، اجازه‌های منتظر و نشست‌های فعال دیگر.\n"
+         "• 🔔 گزارش: وقتی از پشت سیستم می‌روید روشن کنید (محدودیت‌ها و نشست‌های تمام‌شده یا منتظر)؛"
+         " از آیکون کنار ساعت هم می‌شود.\n\n"
          "دستورها: /status /sessions /projects /usage /today /stop /alerts\n"
          "/new <شماره پروژه یا مسیر> <دستور> · /continue <شماره یا شناسه نشست> <پیام>", reply_markup=MAIN_KB)
 
@@ -337,12 +396,17 @@ def alive(run):
 
 
 def run_state(run):
-    if any(p["run"] is run for p in pending.values()):
-        return "🔐 منتظر اجازه شما (پیام بالا)"
+    waits = [p for p in pending.values() if p["run"] is run]
+    if waits:
+        return "❓ منتظر جواب پرسش (پیام بالا)" if any("qs" in p for p in waits) else "🔐 منتظر اجازه شما (پیام بالا)"
     if run.busy:
         return (f"🟢 در حال کار · {dur(time.time() - run.started)} · {fa(run.ntools)} ابزار"
                 + (f"\n   آخرین: {short(run.last_tool, 90)}" if run.last_tool else ""))
     return f"⏸ منتظر پیام شما · {dur(time.time() - run.last)}"
+
+
+def idle_sec(s):
+    return time.time() - max((Path(f).stat().st_mtime for f in s["files"] if Path(f).exists()), default=0)
 
 
 def session_card(sid):
@@ -355,7 +419,7 @@ def session_card(sid):
     if alive(run) and run.sid == sid:
         st = run_state(run)
     else:
-        idle = time.time() - max((Path(f).stat().st_mtime for f in s["files"] if Path(f).exists()), default=0)
+        idle = idle_sec(s)
         st = ("🟢 جای دیگری (برنامه Claude) در حال کار است؛ ادامه از ربات را بگذارید برای بعد" if idle < 120
               else f"⚪ آخرین فعالیت {dur(idle)} پیش")
     tool = next((i for i in reversed(items) if i["k"] == "tool"), None)
@@ -430,14 +494,28 @@ def cmd_continue(args):
     continue_session(sid, text.strip())
 
 
-def continue_session(sid, text):
+def continue_session(sid, text, force=False):
     run = state["run"]
     if run and run.sid == sid and run.proc.poll() is None:
         return run.say(text)
     s = dash.INDEX.sessions.get(sid)
     if not s:
         return send("این نشست پیدا نشد")
+    if not force and sid not in state["own"] and idle_sec(s) < 120:
+        state["held"] = (sid, text)
+        return send("🟢 این نشست همین حالا جای دیگری (برنامه Claude) در کار است؛ ادامه هم‌زمان از دو جا"
+                    " ممکن است کار را به هم بریزد. باز هم از ربات ادامه بدهم؟", sid,
+                    **kb([[("▶️ ادامه بده", "h:y"), ("✖️ نه", "h:n")]]))
     start(s["cwd"], text, resume=sid)
+
+
+def on_held(choice):
+    held, state["held"] = state.get("held"), None
+    if not held:
+        return send("پیامی منتظر نیست")
+    if choice == "y":
+        return continue_session(*held, force=True)
+    send("ادامه داده نشد. پیام شما:\n" + held[1])
 
 
 def cmd_stop(_=""):
@@ -448,9 +526,15 @@ def cmd_stop(_=""):
     send("⏹ متوقف شد")
 
 
+def set_alerts(on, where=""):
+    state["alerts"] = on
+    dash.save_local(alerts=on)
+    send(("🔔 گزارش‌ها روشن شد: محدودیت‌ها و ریست، و نشست‌هایی که تمام شده یا منتظر شما هستند." if on
+          else "🔕 گزارش‌ها خاموش شد؛ فقط جواب کارهایی که از ربات می‌دهید می‌آید.") + where)
+
+
 def cmd_alerts(_=""):
-    state["alerts"] = not state["alerts"]
-    send("هشدارها " + ("روشن شد" if state["alerts"] else "خاموش شد"))
+    set_alerts(not state["alerts"])
 
 
 COMMANDS = {"start": cmd_help, "help": cmd_help, "usage": cmd_usage, "today": cmd_today, "sessions": cmd_sessions,
@@ -458,12 +542,12 @@ COMMANDS = {"start": cmd_help, "help": cmd_help, "usage": cmd_usage, "today": cm
             "continue": cmd_continue, "stop": cmd_stop, "alerts": cmd_alerts}
 MENU = [("status", "وضعیت اجرا و نشست‌های فعال"), ("sessions", "نشست‌های اخیر"), ("projects", "پروژه‌ها و کار تازه"),
         ("usage", "محدودیت‌ها و ریست"), ("today", "مصرف امروز"), ("new", "شروع کار تازه"),
-        ("continue", "ادامه نشست"), ("stop", "توقف اجرا"), ("alerts", "هشدارها روشن/خاموش"), ("help", "راهنما")]
+        ("continue", "ادامه نشست"), ("stop", "توقف اجرا"), ("alerts", "گزارش‌ها روشن/خاموش"), ("help", "راهنما")]
 BUTTONS = {"📊 وضعیت": cmd_status, "💬 نشست‌ها": cmd_sessions, "📁 پروژه‌ها": cmd_projects,
-           "⏹ توقف": cmd_stop, "📈 مصرف": cmd_usage, "❓ راهنما": cmd_help}
+           "⏹ توقف": cmd_stop, "📈 مصرف": cmd_usage, "🔔 گزارش": cmd_alerts, "❓ راهنما": cmd_help}
 MAIN_KB = {"keyboard": [[{"text": b} for b in list(BUTTONS)[:3]], [{"text": b} for b in list(BUTTONS)[3:]]],
            "resize_keyboard": True, "is_persistent": True}
-CALLBACKS = {"c": on_session, "n": on_project, "x": cmd_stop}
+CALLBACKS = {"c": on_session, "n": on_project, "x": cmd_stop, "h": on_held}
 
 
 def handle(u):
@@ -476,6 +560,11 @@ def handle(u):
             key, _, choice = rest.partition(":")
             return tg("answerCallbackQuery", callback_query_id=q["id"],
                       text="" if answer(key, choice) else "این درخواست دیگر باز نیست")
+        if kind == "q":
+            key, i, pick = rest.split(":")
+            ok = choose(key, int(i), pick if pick == "ok" else int(pick))
+            return tg("answerCallbackQuery", callback_query_id=q["id"],
+                      text="" if ok else "اول یک گزینه را بزنید" if pick == "ok" and key in pending else "این پرسش دیگر باز نیست")
         tg("answerCallbackQuery", callback_query_id=q["id"])
         dash.INDEX.refresh()
         return CALLBACKS[kind](rest) if kind in CALLBACKS else None
@@ -494,8 +583,10 @@ def handle(u):
         fn = COMMANDS.get(cmd[1:].split("@")[0].lower())
         return fn(args.strip()) if fn else cmd_help()
     reply = (m.get("reply_to_message") or {}).get("message_id")
-    run, target = state["run"], state["target"]
-    if reply in msg_session:
+    run, target, oq = state["run"], state["target"], open_question()
+    if oq:
+        choose(*oq, typed=text)
+    elif reply in msg_session:
         continue_session(msg_session[reply], text)
     elif target:
         state["target"] = None
@@ -562,7 +653,8 @@ def ticker():
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows consoles default to a legacy codepage
+    if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows consoles default to a legacy codepage
     if not TOKEN:
         sys.exit("bot.json پیدا نشد یا token ندارد (نمونه: bot.example.json)")
     dash.INDEX.refresh()

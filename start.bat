@@ -1,4 +1,4 @@
 @echo off
-rem Start ClaudeDash and open it in the default browser
+rem Start ClaudeDash (dashboard + Telegram bot + tray icon) and open the dashboard
 cd /d "%~dp0"
-python server.py --open %*
+start "" pythonw app.py --open %*
