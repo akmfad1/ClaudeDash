@@ -129,6 +129,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
   <main>
     <div class="bar">
       <h2 id="title"></h2>
+      <span class="muted small" id="updated"></span>
       <div class="seg" id="range"></div>
       <span class="custom" id="custom">از <input id="jfrom" placeholder="۱۴۰۵/۰۹/۰۱" inputmode="numeric"> تا <input id="jto" placeholder="۱۴۰۵/۰۹/۳۰" inputmode="numeric"> <button class="back" id="japply">اعمال</button></span>
       <button class="back" id="theme" title="تغییر پوسته">◐</button>
@@ -282,7 +283,7 @@ function limitCards(l){
   const b = l.block || {};
   const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
   if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>${local}</div>`;
-  const stale = l.stale ? `<div class="card"><div class="small" style="color:var(--warn)">${esc(l.stale)}؛ آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div></div>` : '';
+  const stale = l.stale && !l.stale.includes('(429)') ? `<div class="card"><div class="small" style="color:var(--warn)">${esc(l.stale)}؛ آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div></div>` : '';
   return stale + l.windows.map(w => {
     const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
     const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
@@ -298,6 +299,7 @@ V.overview = async () => {
   const [o, l] = await Promise.all([api('/api/overview?' + rq()), api('/api/limits').catch(e => ({error: e.message}))]);
   const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
+  if (l.stale?.includes('(429)') && st.tab === 'overview') $('#updated').textContent = `آخرین به‌روزرسانی: ${tf.format(new Date(l.at))} (${ago(l.at)})`;
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
   return `
   <div class="grid g2">
@@ -384,7 +386,7 @@ async function sessionView(id){
     <dl class="kv"><dt>پروژه</dt><dd class="ltr" style="text-align:right">${esc(s.cwd)}</dd>
     <dt>زمان</dt><dd>${when(s.first)} تا ${when(s.last)}</dd>
     <dt>محیط</dt><dd>${esc(s.entry||'—')}${s.branch?' · شاخه '+esc(s.branch):''}</dd>
-    <dt>مدل‌ها</dt><dd>${modelTags(s.models)}</dd><dt>شناسه</dt><dd class="ltr small" style="text-align:right">${esc(s.id)}</dd></dl></div>
+    <dt>مدل‌ها</dt><dd>${s.modelUse ? s.modelUse.map(m => `<div>${modelTags([[m.model]])} <span class="small muted">${fa(m.calls)} درخواست · ${tok(m.total)} توکن</span></div>`).join('') : modelTags(s.models)}</dd><dt>شناسه</dt><dd class="ltr small" style="text-align:right">${esc(s.id)}</dd></dl></div>
   <div class="grid g4 mt">${stat(usd(u.cost),'هزینه تخمینی')}${stat(tok(u.total),'توکن', `خروجی ${tok(u.output)} · کش ${tok(u.cacheRead)}`)}${stat(fa(s.turns),'پیام شما', `${fa(u.calls)} فراخوانی مدل`)}${stat(fa(s.errors),'خطای ابزار', s.subagents ? fa(s.subagents)+' زیرعامل' : '')}</div>
   <div class="grid g2 mt">
     <div class="card"><h3>ابزارها</h3>${hbars(s.tools.slice(0,15).map(([n,v]) => ({n, v})))}</div>
@@ -501,6 +503,7 @@ function go(tab){ st.tab = tab; st.session = null; save(); render(); }
 async function render(keepFocus){
   $('#nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab));
   $('#title').textContent = TABS.find(t => t[0] === st.tab)[1];
+  $('#updated').textContent = '';
   const ranged = ['overview','projects','skills'].includes(st.tab);
   $('#range').style.visibility = ranged ? 'visible' : 'hidden';
   $('#custom').style.display = ranged && st.days === 'c' ? '' : 'none';

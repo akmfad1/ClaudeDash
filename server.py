@@ -263,6 +263,13 @@ def tok_sum(rows):
     return out
 
 
+def by_model(rows):
+    models = defaultdict(list)
+    for m in rows:
+        models[m["m"]].append(m)
+    return sorted(({"model": k, "known": k in PRICING, **tok_sum(v)} for k, v in models.items()), key=lambda x: -x["total"])
+
+
 def blocks_now(msgs):
     """ccusage-style 5-hour blocks: a block opens at the hour of its first message."""
     start, rows = None, []
@@ -283,12 +290,11 @@ def overview(w):
     rows = [m for m in INDEX.msgs if in_window(m["t"], w)]
     now = datetime.now().astimezone()
     today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    daily, heat, models = defaultdict(lambda: [0.0, 0]), [[0] * 24 for _ in range(7)], defaultdict(list)
+    daily, heat = defaultdict(lambda: [0.0, 0]), [[0] * 24 for _ in range(7)]
     for m in rows:
         d = daily[m["t"].strftime("%Y-%m-%d")]
         d[0] += m["c"]; d[1] += m["tok"]
         heat[(m["t"].weekday() + 2) % 7][m["t"].hour] += 1   # 0 = Saturday (Persian week)
-        models[m["m"]].append(m)
     active = {m["s"] for m in rows}
     sess = [INDEX.sessions[s] for s in active]
     tools, skills, mcp, agents = Counter(), Counter(), Counter(), Counter()
@@ -303,8 +309,7 @@ def overview(w):
         "turns": sum(s["turns"] for s in sess), "errors": sum(s["errors"] for s in sess),
         "daily": [{"day": k, "cost": v[0], "tokens": v[1]} for k, v in sorted(daily.items())],
         "heat": heat,
-        "models": sorted(({"model": k, "known": k in PRICING, **tok_sum(v)} for k, v in models.items()),
-                         key=lambda x: -x["total"]),
+        "models": by_model(rows),
         "tools": tools.most_common(15), "skills": skills.most_common(),
         "mcp": mcp.most_common(15), "agents": agents.most_common(10),
         "block": blocks_now(INDEX.msgs),
@@ -377,7 +382,7 @@ def session_detail(sid):
     subs = [f for f in s["files"] if f not in main]
     rows = [m for m in INDEX.msgs if m["s"] == sid]
     return session_row(s) | {
-        "cwd": s["cwd"], "usage": tok_sum(rows), "tools": s["tools"].most_common(), "skills": s["skills"].most_common(),
+        "cwd": s["cwd"], "usage": tok_sum(rows), "modelUse": by_model(rows), "tools": s["tools"].most_common(), "skills": s["skills"].most_common(),
         "mcp": s["mcp"].most_common(), "agents": s["agents"].most_common(),
         "items": conversation(main[0]) if main else [],
         "subFiles": [{"name": Path(f).stem, "items": len(conversation(f))} for f in subs],
