@@ -57,8 +57,8 @@ main{padding:20px 24px 60px;min-width:0}
 .stat .l{color:var(--ink-2);font-size:13px}
 .stat .s{color:var(--ink-3);font-size:12px;margin-top:4px}
 .mt{margin-top:14px}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
-.kv dt{color:var(--ink-3)} .kv dd{margin:0}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}
+.kv dt{color:var(--ink-3)} .kv dd{margin:0;overflow-wrap:anywhere}
 .meter{height:8px;background:var(--surface-2);border-radius:4px;overflow:hidden;margin:10px 0 4px}
 .meter{position:relative}
 .meter i{display:block;height:100%;background:var(--s1);border-radius:4px}
@@ -89,6 +89,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface-2)}
 .tag{display:inline-block;padding:0 8px;border-radius:6px;background:var(--surface-2);color:var(--ink-2);font-size:12px;margin:2px}
 .tag.ok{background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--ink)}
 input[type=search],input[type=text],select{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;min-width:220px}
+select.set{min-width:140px;padding:2px 10px}
 .heat{display:grid;grid-template-columns:52px repeat(24,minmax(0,1fr));gap:2px;direction:ltr;font-size:11px}
 .heat div{aspect-ratio:1;border-radius:3px;background:var(--surface-2)}
 .heat .lab{background:none;aspect-ratio:auto;color:var(--ink-3);text-align:right;padding-right:6px;direction:rtl}
@@ -250,6 +251,7 @@ function dur(ms){
   const m = Math.max(0, Math.round(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
   return d ? `${fa(d)} روز و ${fa(h)} ساعت` : h ? `${fa(h)} ساعت و ${fa(m % 60)} دقیقه` : `${fa(m)} دقیقه`;
 }
+const advTag = m => m.advisor ? ' <span class="small muted">· مشاور</span>' : '';
 const LIMIT_NAMES = {session:'محدودیت ۵ ساعته', weekly_all:'هفتگی · همه مدل‌ها', weekly_opus:'هفتگی · Opus', weekly_sonnet:'هفتگی · Sonnet'};
 const span = w => w.group === 'session' ? 5 * 36e5 : 7 * 864e5;
 function tips(l){
@@ -299,12 +301,12 @@ V.overview = async () => {
   const [o, l] = await Promise.all([api('/api/overview?' + rq()), api('/api/limits').catch(e => ({error: e.message}))]);
   const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
-  if (l.stale?.includes('(429)') && st.tab === 'overview') $('#updated').textContent = `آخرین به‌روزرسانی: ${tf.format(new Date(l.at))} (${ago(l.at)})`;
+  if (st.tab === 'overview') $('#updated').textContent = l.stale?.includes('(429)') ? `آخرین به‌روزرسانی: ${tf.format(new Date(l.at))} (${ago(l.at)})` : '';
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
   return `
   <div class="grid g2">
     <div class="grid g2s">${limitCards(l)}</div>
-    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3><ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
+    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3>${l.renewsAt ? `<div class="small muted">تمدید بعدی پلن: ${when(l.renewsAt)} (${dur(new Date(l.renewsAt) - Date.now())} دیگر)</div>` : ''}<ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
   </div>
   <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
@@ -321,8 +323,8 @@ V.overview = async () => {
     <div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.slice(0, 10).map(([n,v]) => ({n, v})))}</div>
   </div>
   <div class="grid g2 mt">
-    <div class="card"><h3>مدل‌ها (سهم توکن)</h3>${hbars(o.models.map(m => ({n:m.model, label:modelName(m.model), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
-      <table class="mt"><tr><th>مدل</th><th>درخواست</th><th>توکن</th></tr>${o.models.map(m => `<tr><td>${esc(modelName(m.model))}</td><td>${fa(m.calls)}</td><td>${tok(m.total)}</td></tr>`).join('')}</table>
+    <div class="card"><h3>مدل‌ها (سهم توکن)</h3><div class="small muted">پیش‌فرض اکنون: <span class="ltr">${esc(o.defaults.model || 'حساب')}</span> · مشاور: <span class="ltr">${esc(o.defaults.advisorModel || 'خاموش')}</span></div>${hbars(o.models.map(m => ({n:m.model + (m.advisor ? ':adv' : ''), label:modelName(m.model) + (m.advisor ? ' · مشاور' : ''), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
+      <table class="mt"><tr><th>مدل</th><th>درخواست</th><th>توکن</th><th>هزینه</th></tr>${o.models.map(m => `<tr><td>${esc(modelName(m.model))}${advTag(m)}</td><td>${fa(m.calls)}</td><td>${tok(m.total)}</td><td>${usd(m.cost)}</td></tr>`).join('')}</table>
       ${o.models.some(m=>!m.known)?'<div class="small muted mt">؟ = قیمت این مدل در pricing.json نیست</div>':''}</div>
     <div class="card"><h3>ترکیب توکن‌ها</h3>
       ${hbars([['خواندن از کش',r.cacheRead],['نوشتن در کش',r.cacheWrite],['خروجی',r.output],['ورودی',r.input]].map(([n,v]) => ({n, v, txt:tok(v), tip:`${n}\n${fa(v)} توکن`})))}
@@ -386,7 +388,7 @@ async function sessionView(id){
     <dl class="kv"><dt>پروژه</dt><dd class="ltr" style="text-align:right">${esc(s.cwd)}</dd>
     <dt>زمان</dt><dd>${when(s.first)} تا ${when(s.last)}</dd>
     <dt>محیط</dt><dd>${esc(s.entry||'—')}${s.branch?' · شاخه '+esc(s.branch):''}</dd>
-    <dt>مدل‌ها</dt><dd>${s.modelUse ? s.modelUse.map(m => `<div>${modelTags([[m.model]])} <span class="small muted">${fa(m.calls)} درخواست · ${tok(m.total)} توکن</span></div>`).join('') : modelTags(s.models)}</dd><dt>شناسه</dt><dd class="ltr small" style="text-align:right">${esc(s.id)}</dd></dl></div>
+    <dt>مدل‌ها</dt><dd>${s.modelUse ? s.modelUse.map(m => `<div>${modelTags([[m.model]])}${advTag(m)} <span class="small muted">${fa(m.calls)} درخواست · ${tok(m.total)} توکن</span></div>`).join('') : modelTags(s.models)}</dd><dt>شناسه</dt><dd class="ltr small" style="text-align:right">${esc(s.id)}</dd></dl></div>
   <div class="grid g4 mt">${stat(usd(u.cost),'هزینه تخمینی')}${stat(tok(u.total),'توکن', `خروجی ${tok(u.output)} · کش ${tok(u.cacheRead)}`)}${stat(fa(s.turns),'پیام شما', `${fa(u.calls)} فراخوانی مدل`)}${stat(fa(s.errors),'خطای ابزار', s.subagents ? fa(s.subagents)+' زیرعامل' : '')}</div>
   <div class="grid g2 mt">
     <div class="card"><h3>ابزارها</h3>${hbars(s.tools.slice(0,15).map(([n,v]) => ({n, v})))}</div>
@@ -457,15 +459,34 @@ V.skills.after = () => {
 V.config = async () => {
   const c = await api('/api/config'), s = c.settings;
   const mem = {}; c.memory.forEach(m => (mem[m.project] ??= []).push(m));
+  const NAMES = {true: 'روشن', false: 'خاموش'};
+  // '' removes the key; a value outside the list (e.g. a full model id) stays visible
+  const pick = (key, none) => {
+    const cur = String(s.values[key] ?? '');
+    return `<select class="set" data-key="${key}">${['', ...new Set([...c.choices[key].map(String), cur].filter(Boolean))]
+      .map(v => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(v ? NAMES[v] || v : none)}</option>`).join('')}</select>`;
+  };
+  const row = (label, key, none = 'پیش‌فرض') => `<dt>${label}</dt><dd>${pick(key, none)}</dd>`;
+  const pluginPick = p => `<select class="set" data-key="enabledPlugins" data-plugin="${esc(p.id)}">${[true, false]
+    .map(v => `<option value="${v}" ${v === p.enabled ? 'selected' : ''}>${v ? 'فعال' : 'غیرفعال'}</option>`).join('')}</select>`;
   return `<div class="grid g2">
     <div class="card"><h3>تنظیمات (settings.json)</h3><dl class="kv">
-      <dt>مدل پیش‌فرض</dt><dd class="ltr" style="text-align:right">${esc(s.model||'—')}</dd><dt>تلاش (effort)</dt><dd>${esc(s.effort||'—')}</dd>
-      <dt>حالت مجوز</dt><dd>${esc(s.defaultMode||'پیش‌فرض')}</dd><dt>قاعده‌های مجوز</dt><dd>${fa(s.allow)} اجازه · ${fa(s.deny)} منع</dd>
-      <dt>کانال به‌روزرسانی</dt><dd>${esc(s.autoUpdatesChannel||'—')}</dd><dt>پوشه</dt><dd class="ltr small" style="text-align:right">${esc(c.home)}</dd></dl></div>
+      ${row('مدل پیش‌فرض', 'model', 'پیش‌فرض حساب')}
+      ${row('مشاور', 'advisorModel', 'خاموش')}
+      ${Object.keys(s.values).filter(k => k.startsWith('modelSettings.')).map(k => row(`تلاش <span class="ltr small">${esc(k.split('.')[1].replace('claude-',''))}</span>`, k,
+        s.effort ? `ثبت‌نشده (سراسری: ${s.effort})` : 'ثبت‌نشده')).join('')}
+      ${row('حالت مجوز', 'permissions.defaultMode')}
+      ${row('تغییر مدل هنگام پرچم ایمنی', 'switchModelsOnFlag')}
+      ${row('Remote Control هنگام شروع', 'remoteControlAtStartup')}
+      ${row('کانال به‌روزرسانی', 'autoUpdatesChannel')}
+      <dt></dt><dd class="small muted" id="setMsg">برای نشست‌های تازه است؛ تنظیم پروژه می‌تواند آن را عوض کند.${s.overrides.length ? ` متغیر <span class="ltr">${esc(s.overrides.join(', '))}</span> بر این‌ها مقدم است.` : ''}</dd>
+      <dt>قاعده‌های مجوز</dt><dd>${fa(s.allow)} اجازه · ${fa(s.deny)} منع</dd>
+      <dt>پوشه</dt><dd class="ltr small" style="text-align:right">${esc(c.home)}</dd></dl></div>
     <div class="card"><h3>افزونه‌ها</h3>${table([['افزونه', p => `<span class="ltr">${esc(p.id.split('@')[0])}</span>`],
-      ['وضعیت', p => p.enabled ? '<span class="tag ok">فعال</span>' : '<span class="tag">غیرفعال</span>'],
+      ['وضعیت', pluginPick],
       ['محتوا', p => [p.skills&&fa(p.skills)+' مهارت', p.commands&&fa(p.commands)+' دستور', p.agents&&fa(p.agents)+' عامل'].filter(Boolean).join('، ') || '—'],
-      ['به‌روزرسانی', p => ago(p.updatedAt)]], c.plugins)}</div>
+      ['به‌روزرسانی', p => ago(p.updatedAt)]], c.plugins)}
+      <div class="small muted mt">تنظیم پروژه بر این‌ها مقدم است؛ افزونه‌ای که پروژه روشن کرده با «غیرفعال» این‌جا خاموش نمی‌شود.</div></div>
   </div>
   <div class="card mt"><h3>Hookها (${fa(c.hooks.length)})</h3>${table([['رویداد', h => `<span class="ltr">${esc(h.event)}</span>`],['matcher', h => `<span class="ltr small">${esc(h.matcher||'*')}</span>`],['دستور', h => `<span class="ltr small">${esc(h.command)}</span>`]], c.hooks)}</div>
   <div class="grid g2 mt">
@@ -474,13 +495,24 @@ V.config = async () => {
   </div>`;
 };
 
+V.config.after = () => document.querySelectorAll('select.set').forEach(el => el.onchange = async () => {
+  const bool = {true: true, false: false};
+  try {
+    const r = await fetch('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-ClaudeDash': '1'},
+      body: JSON.stringify({key: el.dataset.key, plugin: el.dataset.plugin, value: el.value in bool ? bool[el.value] : el.value || null})});
+    if (!r.ok) throw new Error((await r.json()).error || r.status);
+    el.blur(); await render(true);
+    $('#setMsg').textContent = 'ذخیره شد؛ از نشست تازه به کار می‌رود.';
+  } catch (e) { $('#setMsg').textContent = 'خطا: ' + e.message; }
+});
+
 V.live = async () => {
   const l = await api('/api/live?minutes=30');
   const kind = {user:'پیام شما', assistant:'پاسخ', tool:'ابزار', error:'خطا'};
   return `<div class="bar"><span class="muted small">هر ۴ ثانیه تازه می‌شود · ۳۰ دقیقه اخیر · ${tf.format(new Date())}</span>
     <button class="back" id="pause">${st.paused ? '▶ ادامه' : '⏸ توقف'}</button></div>
   <div class="card" style="margin-bottom:14px"><h3>مصرف مدل‌ها در ۳۰ دقیقه اخیر</h3>${l.models.length ? `<table><tr><th>مدل</th><th>فراخوانی</th><th>توکن</th><th>هزینه (دلار)</th></tr>${l.models.map(m =>
-      `<tr><td><span class="ltr">${esc(m.model)}</span>${m.advisor ? ' <span class="small muted">· مشاور</span>' : ''}</td><td>${fa(m.calls)}</td><td>${fa(m.total)}</td><td>${fa(m.cost, 2)}</td></tr>`).join('')}</table>` : '<div class="empty">در این بازه فراخوانی نبوده</div>'}</div>
+      `<tr><td><span class="ltr">${esc(m.model)}</span>${advTag(m)}</td><td>${fa(m.calls)}</td><td>${fa(m.total)}</td><td>${fa(m.cost, 2)}</td></tr>`).join('')}</table>` : '<div class="empty">در این بازه فراخوانی نبوده</div>'}</div>
   <div class="grid g2">
     <div class="card"><h3>نشست‌های فعال</h3>${l.active.length ? l.active.map(a => `<div style="padding:6px 0">
       <span class="dot" style="background:${a.idleSec < 120 ? 'var(--good)' : 'var(--ink-3)'}"></span>${esc(short(a.title, 60))}
@@ -500,17 +532,19 @@ V.live.after = () => {
 // ---------- shell
 function bindRows(rows, fn){ document.querySelectorAll('tr.click').forEach(tr => tr.onclick = () => fn(rows[+tr.dataset.i])); }
 function go(tab){ st.tab = tab; st.session = null; save(); render(); }
+let drawn = 0;
 async function render(keepFocus){
+  const n = ++drawn;   // a slower, older render must not overwrite a newer one
   $('#nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab));
   $('#title').textContent = TABS.find(t => t[0] === st.tab)[1];
-  $('#updated').textContent = '';
+  if (!keepFocus) $('#updated').textContent = '';
   const ranged = ['overview','projects','skills'].includes(st.tab);
   $('#range').style.visibility = ranged ? 'visible' : 'hidden';
   $('#custom').style.display = ranged && st.days === 'c' ? '' : 'none';
   const focus = keepFocus && document.activeElement?.id, pos = focus && document.activeElement.selectionStart;
   if (!keepFocus) $('#view').innerHTML = '<div class="empty">در حال خواندن…</div>';
-  try { $('#view').innerHTML = await V[st.tab](); V[st.tab].after?.(); }
-  catch (e) { $('#view').innerHTML = `<div class="card empty">خطا: ${esc(e.message)}</div>`; }
+  try { const html = await V[st.tab](); if (n !== drawn) return; $('#view').innerHTML = html; V[st.tab].after?.(); }
+  catch (e) { if (n === drawn) $('#view').innerHTML = `<div class="card empty">خطا: ${esc(e.message)}</div>`; }
   if (focus && $('#' + focus)) { const el = $('#' + focus); el.focus(); el.setSelectionRange?.(pos, pos); }
 }
 $('#nav').insertAdjacentHTML('beforeend', TABS.map(([k,l]) => `<button data-t="${k}">${l}</button>`).join(''));
@@ -542,6 +576,14 @@ $('#theme').onclick = () => { st.theme = ({undefined:'dark', dark:'light', light
 const tip = $('#tip');
 document.addEventListener('mouseover', e => { const t = e.target.closest('[data-tip]'); if (t) { tip.textContent = t.dataset.tip; tip.style.display = 'block'; } else tip.style.display = 'none'; });
 document.addEventListener('mousemove', e => { tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; });
+// auto refresh every minute and on coming back; not while typing or reading a session ('live' has its own timer)
+function autoRefresh(){
+  if (document.hidden || st.session || !['overview','projects','sessions'].includes(st.tab)) return;
+  if ($('#view').contains(document.activeElement) && document.activeElement.matches('input,select')) return;
+  render(true);
+}
+setInterval(autoRefresh, 60000);
+document.addEventListener('visibilitychange', autoRefresh);
 applyTheme(); paintRange(); render();
 </script>
 </body>

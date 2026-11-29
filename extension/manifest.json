@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "ClaudeDash renewal date",
+  "version": "1.0",
+  "description": "Click to send the next Claude plan renewal date from claude.ai to the local ClaudeDash.",
+  "action": { "default_title": "به‌روزرسانی تاریخ تمدید در ClaudeDash" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["scripting"],
+  "host_permissions": ["https://claude.ai/*", "http://127.0.0.1:4848/*"]
+}

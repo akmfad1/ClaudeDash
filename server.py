@@ -6,6 +6,7 @@ machine) and serves a Persian RTL page plus a small JSON API on 127.0.0.1.
 
     python server.py [--port 4848] [--open]
 """
+import calendar
 import ctypes
 import json
 import os
@@ -266,8 +267,9 @@ def tok_sum(rows):
 def by_model(rows):
     models = defaultdict(list)
     for m in rows:
-        models[m["m"]].append(m)
-    return sorted(({"model": k, "known": k in PRICING, **tok_sum(v)} for k, v in models.items()), key=lambda x: -x["total"])
+        models[(m["m"], m["adv"])].append(m)
+    return sorted(({"model": k, "advisor": a, "known": k in PRICING, **tok_sum(v)} for (k, a), v in models.items()),
+                  key=lambda x: -x["total"])
 
 
 def blocks_now(msgs):
@@ -310,6 +312,7 @@ def overview(w):
         "daily": [{"day": k, "cost": v[0], "tokens": v[1]} for k, v in sorted(daily.items())],
         "heat": heat,
         "models": by_model(rows),
+        "defaults": {k: read_json(CLAUDE / "settings.json").get(k) for k in ("model", "advisorModel")},
         "tools": tools.most_common(15), "skills": skills.most_common(),
         "mcp": mcp.most_common(15), "agents": agents.most_common(10),
         "block": blocks_now(INDEX.msgs),
@@ -424,10 +427,57 @@ def mcp_entry(name, cfg, scope):
             "target": cfg.get("url") or " ".join([cfg.get("command", "")] + [str(a) for a in cfg.get("args", [])])[:200]}
 
 
+EFFORTS, BOOL = ("low", "medium", "high", "xhigh"), (True, False)
+# What the dashboard may write to ~/.claude/settings.json: dotted path -> allowed values. Effort is saved per
+# model because newer models ignore a top-level effortLevel in the user file. The bypassPermissions and dontAsk
+# modes are left out on purpose: a web page should not be able to switch permission checks off.
+CHOICES = {"model": ("opus", "sonnet", "haiku", "fable", "opusplan"), "advisorModel": ("opus", "sonnet", "fable"),
+           **{f"modelSettings.{m}.effortLevel": EFFORTS for m in ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2")},
+           "permissions.defaultMode": ("default", "acceptEdits", "plan", "auto"), "switchModelsOnFlag": BOOL,
+           "remoteControlAtStartup": BOOL, "autoUpdatesChannel": ("latest", "stable")}
+OVERRIDES = ("ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL")
+
+
+def installed_plugins():
+    return read_json(CLAUDE / "plugins" / "installed_plugins.json").get("plugins", {})
+
+
+def set_setting(d):
+    """Set one whitelisted setting; value None removes it (Claude Code's default).
+    key "enabledPlugins" also takes "plugin", the id of an installed plugin."""
+    key, value = d.get("key"), d.get("value")
+    if key == "enabledPlugins":
+        where, allowed = (key, d.get("plugin")), BOOL if d.get("plugin") in installed_plugins() else ()
+    else:
+        where, allowed = str(key).split("."), CHOICES.get(key, ())
+    # the type check keeps 1 from passing as True
+    if not allowed or value is not None and (value not in allowed or type(value) is not type(allowed[0])):
+        return {"error": "مقدار نامعتبر"}
+    path = CLAUDE / "settings.json"
+    settings = node = json.loads(path.read_text("utf-8"))   # not read_json: writing back its {} would wipe the file
+    *parents, name = where
+    for part in parents:
+        node = node.setdefault(part, {})
+    if value is None:
+        node.pop(name, None)
+    else:
+        node[name] = value
+    tmp = path.with_name("settings.json.tmp")
+    tmp.write_bytes((json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    os.replace(tmp, path)   # atomic: Claude Code watches this file
+    return {"ok": True}
+
+
+def saved_value(settings, key):
+    for part in key.split("."):
+        settings = (settings or {}).get(part)
+    return settings
+
+
 def config():
     settings = read_json(CLAUDE / "settings.json")
     cj = read_json(CLAUDE_JSON)
-    installed = read_json(CLAUDE / "plugins" / "installed_plugins.json").get("plugins", {})
+    installed = installed_plugins()
     enabled = settings.get("enabledPlugins", {})
 
     skills = [skill_entry(p, "user") for p in sorted((CLAUDE / "skills").glob("*/SKILL.md"))]
@@ -463,10 +513,10 @@ def config():
     perms = settings.get("permissions") or {}
     return {
         "home": str(CLAUDE),
-        "settings": {"model": settings.get("model"), "effort": settings.get("effortLevel"),
-                     "defaultMode": perms.get("defaultMode"),
-                     "allow": len(perms.get("allow", [])), "deny": len(perms.get("deny", [])),
-                     "autoUpdatesChannel": settings.get("autoUpdatesChannel")},
+        "choices": CHOICES,
+        "settings": {"values": {k: saved_value(settings, k) for k in CHOICES}, "effort": settings.get("effortLevel"),
+                     "overrides": [k for k in OVERRIDES if os.environ.get(k) or k in (settings.get("env") or {})],
+                     "allow": len(perms.get("allow", [])), "deny": len(perms.get("deny", []))},
         "skills": skills, "plugins": plugins, "mcp": mcps, "hooks": hooks, "memory": memory,
         "agents": [skill_entry(p, "user") for p in sorted((CLAUDE / "agents").glob("*.md"))],
         "commands": [p.stem for p in sorted((CLAUDE / "commands").glob("*.md"))],
@@ -559,6 +609,15 @@ def _plan_limits():
     return v
 
 
+def next_renewal(anchor, now):
+    """First monthly repeat of anchor after now; the day is clamped in shorter months."""
+    for n in range((now.year - anchor.year) * 12 + now.month - anchor.month, 10 ** 6):
+        y, m = divmod(anchor.year * 12 + anchor.month - 1 + max(n, 0), 12)
+        d = anchor.replace(year=y, month=m + 1, day=min(anchor.day, calendar.monthrange(y, m + 1)[1]))
+        if d > now:
+            return d
+
+
 def limits():
     v = dict(plan_limits())
     week = next((w for w in v.get("windows", []) if w["kind"] == "weekly_all"), None)
@@ -578,6 +637,9 @@ def limits():
         "top": s and {"id": s["id"], "title": s["title"] or s["prompt"] or s["id"], "share": top[0][1] / tot},
     }
     v["block"] = blocks_now(INDEX.msgs)
+    renewal = parse_ts(read_json(LOCAL).get("renewal"))   # set by hand: only claude.ai's billing page knows it
+    if renewal:
+        v["renewsAt"] = next_renewal(renewal.astimezone(timezone.utc), datetime.now(timezone.utc)).isoformat()
     return v
 
 
@@ -624,11 +686,7 @@ def live(minutes=30):
     events.sort(key=lambda e: e["t"], reverse=True)
     active.sort(key=lambda a: -a["mtime"])
     since = datetime.now().astimezone() - timedelta(minutes=minutes)
-    models = defaultdict(list)
-    for m in INDEX.msgs:
-        if m["t"] >= since:
-            models[(m["m"], m["adv"])].append(m)
-    models = sorted(({"model": k, "advisor": a, **tok_sum(v)} for (k, a), v in models.items()), key=lambda x: -x["cost"])
+    models = sorted(by_model(m for m in INDEX.msgs if m["t"] >= since), key=lambda x: -x["cost"])
     return {"active": active, "events": events[:80], "models": models}
 
 
@@ -703,23 +761,41 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(500, {"error": str(e)})
         return self.send(200 if res is not None else 404, res if res is not None else {"error": "not found"})
 
-    def run_post(self):
-        # Starts programs: only the dashboard page itself may call it. A custom header can't be sent
+    def page_post(self, fn):
+        # Starts programs or edits settings: only the dashboard page itself may call it. A custom header can't be sent
         # cross-site without a CORS preflight (never granted), and the Host check stops DNS rebinding.
         if (self.headers.get("X-ClaudeDash") != "1"
                 or self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")):
             return self.send(403, {"error": "forbidden"})
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            res = run_claude(d)
+            res = fn(d)
         except Exception as e:
             return self.send(500, {"error": str(e)})
         return self.send(400 if "error" in res else 200, res)
 
+    def renewal_post(self):
+        # From extension/ only: a web page can't forge a chrome-extension:// Origin; Host stops DNS rebinding.
+        if (not (self.headers.get("Origin") or "").startswith("chrome-extension://")
+                or self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")):
+            return self.send(403, {"error": "forbidden"})
+        try:
+            value = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))["renewal"]
+        except (ValueError, KeyError, TypeError):
+            return self.send(400, {"error": "bad request"})
+        when = parse_ts(value)
+        if value is not None and not (when and -40 < (when - datetime.now().astimezone()).days < 400):
+            return self.send(400, {"error": "bad date"})
+        save_local(renewal=value)   # null: the plan no longer renews
+        return self.send(200, {"renewal": value})
+
     def do_POST(self):
         """Claude Code hooks (curl from settings.json); refused for browser pages, which send Origin."""
-        if urlparse(self.path).path == "/api/run":
-            return self.run_post()
+        page = {"/api/run": run_claude, "/api/settings": set_setting}.get(urlparse(self.path).path)
+        if page:
+            return self.page_post(page)
+        if urlparse(self.path).path == "/api/renewal":
+            return self.renewal_post()
         fn = HOOKS.get(urlparse(self.path).path)
         if not fn or self.headers.get("Origin"):
             return self.send(404, {"error": "not found"})
