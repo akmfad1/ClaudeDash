@@ -59,7 +59,19 @@ main{padding:20px 24px 60px;min-width:0}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
 .kv dt{color:var(--ink-3)} .kv dd{margin:0}
 .meter{height:8px;background:var(--surface-2);border-radius:4px;overflow:hidden;margin:10px 0 4px}
+.meter{position:relative}
 .meter i{display:block;height:100%;background:var(--s1);border-radius:4px}
+.meter i.warn{background:var(--warn)} .meter i.crit{background:var(--crit)}
+.meter b{position:absolute;top:0;bottom:0;width:2px;background:var(--ink-2);inset-inline-start:var(--at)}
+.lim .v{font-size:30px}
+.g2s{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.tips{list-style:none;margin:0;padding:0}
+.tips li{padding:6px 0;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:baseline}
+.tips li:last-child{border:0}
+.tips .dot{flex:none}
+.custom{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.custom input{width:104px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px;text-align:center}
+.custom input.bad{border-color:var(--crit)}
 .hb{display:grid;grid-template-columns:minmax(90px,38%) 1fr auto;gap:6px 10px;align-items:center}
 .hb .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right}
 .hb .t{height:12px;background:var(--surface-2);border-radius:4px;overflow:hidden}
@@ -76,7 +88,7 @@ tr.click{cursor:pointer} tr.click:hover td{background:var(--surface-2)}
 .tag{display:inline-block;padding:0 8px;border-radius:6px;background:var(--surface-2);color:var(--ink-2);font-size:12px;margin:2px}
 .tag.ok{background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--ink)}
 input[type=search],select{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 10px;min-width:220px}
-.heat{display:grid;grid-template-columns:52px repeat(24,1fr);gap:2px;direction:ltr;font-size:11px}
+.heat{display:grid;grid-template-columns:52px repeat(24,minmax(0,1fr));gap:2px;direction:ltr;font-size:11px}
 .heat div{aspect-ratio:1;border-radius:3px;background:var(--surface-2)}
 .heat .lab{background:none;aspect-ratio:auto;color:var(--ink-3);text-align:right;padding-right:6px;direction:rtl}
 .heat .hl{background:none;aspect-ratio:auto;color:var(--ink-3);text-align:center}
@@ -117,6 +129,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
     <div class="bar">
       <h2 id="title"></h2>
       <div class="seg" id="range"></div>
+      <span class="custom" id="custom">از <input id="jfrom" placeholder="۱۴۰۵/۰۹/۰۱" inputmode="numeric"> تا <input id="jto" placeholder="۱۴۰۵/۰۹/۳۰" inputmode="numeric"> <button class="back" id="japply">اعمال</button></span>
       <button class="back" id="theme" title="تغییر پوسته">◐</button>
     </div>
     <div id="view"></div>
@@ -125,15 +138,39 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
 <div id="tip"></div>
 <script>
 const TABS = [
-  ['overview','نمای کلی'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],['analytics','تحلیل‌ها'],
+  ['overview','نمای کلی'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],
   ['skills','مهارت‌ها و MCP'],['config','پیکربندی'],['live','زنده'],
 ];
-const RANGES = [[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه']];
+const RANGES = [[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['c','دلخواه']];
 const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos'];
 const st = {tab:'overview', days:30, project:'', q:'', live:null};
 try { Object.assign(st, JSON.parse(localStorage.getItem('cd') || '{}')); } catch {}
+if (!TABS.some(t => t[0] === st.tab)) st.tab = 'overview';
 const $ = s => document.querySelector(s);
-const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, theme:st.theme})); } catch {} };
+const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme})); } catch {} };
+const rq = () => st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
+
+// ---------- Jalali dates (Intl does Gregorian -> Jalali; the reverse is a short search)
+const jfmt = new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', {year:'numeric', month:'numeric', day:'numeric'});
+const g2j = d => { const p = jfmt.formatToParts(d); return ['year','month','day'].map(t => +p.find(x => x.type === t).value); };
+function j2g(y, m, d){
+  const t = new Date(y + 621, 2, 21 + (m <= 6 ? (m-1)*31 : 186 + (m-7)*30) + d - 1, 12);
+  for (let k = 0; k < 6; k++) {
+    const [a, b, c] = g2j(t), diff = (y-a)*400 + (m-b)*32 + (d-c);
+    if (!diff) return t;
+    t.setDate(t.getDate() + Math.sign(diff));
+  }
+  return null;
+}
+const toFa = s => String(s).replace(/\d/g, c => '۰۱۲۳۴۵۶۷۸۹'[c]);
+const jstr = d => toFa(g2j(d).map((n, i) => i ? String(n).padStart(2, '0') : n).join('/'));
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const isoDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m-1, d, 12); };
+function parseJ(s){
+  s = s.replace(/[۰-۹]/g, c => c.charCodeAt(0) - 1776).replace(/[٠-٩]/g, c => c.charCodeAt(0) - 1632).trim();
+  const m = s.match(/^(\d{4})\D(\d{1,2})\D(\d{1,2})$/);
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? j2g(+m[1], +m[2], +m[3]) : null;
+}
 
 // ---------- format
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -172,12 +209,12 @@ function hbars(rows, opt={}){
 }
 function barChart(rows, fmt){
   if (!rows.length) return `<div class="empty">داده‌ای نیست</div>`;
-  const W = 720, H = 200, P = {l:46, r:6, t:8, b:22};
+  const W = 480, H = 170, P = {l:46, r:6, t:8, b:22};
   const max = Math.max(...rows.map(r => r.v)) || 1;
   const step = (W - P.l - P.r) / rows.length, bw = Math.max(2, step - 2);
   const y = v => H - P.b - v / max * (H - P.t - P.b);
   const ticks = [0, .5, 1].map(f => max * f);
-  const every = Math.ceil(rows.length / 8);
+  const every = Math.ceil(rows.length / 6);
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
   ticks.forEach(t => s += `<line class="grid-l" x1="${P.l}" x2="${W-P.r}" y1="${y(t)}" y2="${y(t)}"/><text class="ax" x="${P.l-6}" y="${y(t)+4}" text-anchor="end">${esc(fmt(t,true))}</text>`);
   rows.forEach((r, i) => {
@@ -207,42 +244,98 @@ const modelTags = list => (list||[]).map(([m]) => `<span class="tag"><span class
 
 // ---------- views
 const V = {};
+function dur(ms){
+  const m = Math.max(0, Math.round(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+  return d ? `${fa(d)} روز و ${fa(h)} ساعت` : h ? `${fa(h)} ساعت و ${fa(m % 60)} دقیقه` : `${fa(m)} دقیقه`;
+}
+const LIMIT_NAMES = {session:'محدودیت ۵ ساعته', weekly_all:'هفتگی · همه مدل‌ها', weekly_opus:'هفتگی · Opus', weekly_sonnet:'هفتگی · Sonnet'};
+const span = w => w.group === 'session' ? 5 * 36e5 : 7 * 864e5;
+function tips(l){
+  const out = [], now = Date.now(), s = l.signals || {};
+  for (const w of l.windows || []) {
+    if (w.pct == null || !w.resetsAt) continue;
+    const reset = new Date(w.resetsAt), left = reset - now, frac = Math.max(.02, 1 - left / span(w));
+    if (w.pct >= 100) { out.push(['crit', `${LIMIT_NAMES[w.kind] || w.kind} پر شده؛ ${when(reset)} (${dur(left)} دیگر) آزاد می‌شود.`]); continue; }
+    if (w.group === 'session') {
+      const hitIn = (100 - w.pct) / (w.pct / (span(w) * frac));
+      if (w.pct >= 40 && hitIn < left)
+        out.push([w.pct >= 80 ? 'crit' : 'warn', `با سرعت فعلی حدود ساعت ${tf.format(new Date(now + hitIn))} به سقف ۵ ساعته می‌رسید، ${dur(left - hitIn)} پیش از ریست. کار سنگین را بگذارید برای بعد از ${tf.format(reset)}.`]);
+    } else if (w.kind === 'weekly_all') {
+      const days = left / 864e5;
+      if (w.pct > frac * 100 + 10)
+        out.push(['warn', `مصرف هفتگی جلوتر از زمان است: ${fa(w.pct)}٪ در ${fa(frac*100)}٪ هفته. تا ریست روزی حدود ${fa((100 - w.pct) / Math.max(days, .1))}٪ بماند.`]);
+      else if (days < 1.5 && w.pct < 60)
+        out.push(['good', `تا ریست هفتگی ${dur(left)} مانده و ${fa(100 - w.pct)}٪ سهمیه استفاده نشده؛ وقت کارهای سنگین است.`]);
+    }
+  }
+  const p = v => fa(v * 100);
+  if (s.bigCtx > .3) out.push(['warn', `${p(s.bigCtx)}٪ توکن‌های این هفته در فراخوانی‌هایی با زمینه بالای ۱۵۰ هزار توکن بوده؛ بین کارهای جدا /clear بزنید یا /compact کنید.`]);
+  if (s.heavy > .5) out.push(['info', `${p(s.heavy)}٪ هزینه این هفته با مدل‌های سنگین (Opus/Fable) بوده؛ کار ساده را با Sonnet انجام دهید (/model).`]);
+  if (s.sub > .3) out.push(['info', `${p(s.sub)}٪ توکن‌ها در زیرعامل‌ها مصرف شده؛ جست‌وجوی ساده را بدون Agent انجام دهید.`]);
+  if (s.top && s.top.share > .3) out.push(['info', `نشست «${esc(short(s.top.title, 50))}» به‌تنهایی ${p(s.top.share)}٪ مصرف این هفته را داشته.`]);
+  return out.length ? out : [['good', 'مصرف متعادل است؛ پیشنهاد خاصی نیست.']];
+}
+function limitCards(l){
+  const b = l.block || {};
+  const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
+  if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}</div>${local}</div>`;
+  return l.windows.map(w => {
+    const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
+    const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
+    return `<div class="card stat lim"><h3>${LIMIT_NAMES[w.kind] || esc(w.kind)}</h3>
+      <div class="v">${fa(w.pct)}٪</div>
+      <div class="meter" data-tip="نوار: سهمیه مصرف‌شده\nخط: زمان گذشته از پنجره (${fa(at)}٪)"><i class="${sev}" style="width:${Math.min(100, w.pct)}%"></i><b style="--at:${at}%"></b></div>
+      <div class="small">ریست: ${when(w.resetsAt)}</div><div class="small muted">${dur(left)} دیگر</div>
+      ${w.group === 'session' ? local : ''}</div>`;
+  }).join('');
+}
+
 V.overview = async () => {
-  const o = await api('/api/overview?days=' + st.days), r = o.range, b = o.block;
-  const cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
-  const elapsed = b.active ? (300 - b.minutesLeft) / 300 * 100 : 0;
+  const [o, l] = await Promise.all([api('/api/overview?' + rq()), api('/api/limits').catch(e => ({error: e.message}))]);
+  const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
+  const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
+  const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
   return `
-  <div class="grid g4">
+  <div class="grid g2">
+    <div class="grid g2s">${limitCards(l)}</div>
+    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3><ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
+  </div>
+  <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
     ${stat(tok(r.total), 'توکن کل', `خروجی: ${tok(r.output)}`)}
     ${stat(fa(o.sessions), 'نشست', `${fa(o.turns)} پیام شما`)}
     ${stat(fa(o.projects), 'پروژه', o.firstDate ? 'از ' + when(o.firstDate) : '')}
   </div>
   <div class="grid g2 mt">
-    <div class="card"><h3>پنجره ۵ ساعته فعلی</h3>${b.active ? `
-      <div class="stat"><div class="v">${tok(b.total)}</div><div class="s">${usd(b.cost)} · ${fa(b.calls)} فراخوانی · ${tok(b.burnPerMin)} توکن در دقیقه</div></div>
-      <div class="meter" data-tip="زمان گذشته از پنجره"><i style="width:${elapsed}%"></i></div>
-      <div class="small muted">شروع ${tf.format(new Date(b.start))} · پایان ${tf.format(new Date(b.end))} (${fa(b.minutesLeft)} دقیقه مانده)</div>
-      <div class="small muted">تخمین از روی زمان پیام‌هاست؛ درصد سهمیه واقعی در برنامه Claude دیده می‌شود.</div>`
-      : `<div class="empty">در ۵ ساعت گذشته فعالیتی نبوده</div>`}
-    </div>
-    <div class="card"><h3>دوره‌ها</h3><table>
-      <tr><th></th><th>هزینه</th><th>توکن</th><th>فراخوانی</th></tr>
-      ${[['امروز',o.today],['۷ روز اخیر',o.week],['۳۰ روز اخیر',o.month]].map(([l,x]) => `<tr><td>${l}</td><td>${usd(x.cost)}</td><td>${tok(x.total)}</td><td>${fa(x.calls)}</td></tr>`).join('')}
-    </table></div>
+    <div class="card"><h3>هزینه روزانه</h3>${barChart(o.daily.map(d => ({v:d.cost, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${usd(d.cost)}\n${tok(d.tokens)} توکن`})), (v,ax) => ax ? fa(v,0) + '$' : usd(v))}</div>
+    <div class="card"><h3>توکن روزانه</h3>${barChart(o.daily.map(d => ({v:d.tokens, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${tok(d.tokens)} توکن\n${usd(d.cost)}`})), axTok)}</div>
   </div>
-  <div class="card mt"><h3>هزینه روزانه</h3>${barChart(o.daily.map(d => ({v:d.cost, label:df.format(new Date(d.day)), tip:`${df.format(new Date(d.day))}\n${usd(d.cost)}\n${tok(d.tokens)} توکن`})), (v,ax) => ax ? fa(v,0) + '$' : usd(v))}</div>
+  <div class="grid g2 mt">
+    <div class="card"><h3>نقشه فعالیت (فراخوانی مدل در هر ساعت)</h3>${heatmap(o.heat)}</div>
+    <div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.slice(0, 10).map(([n,v]) => ({n, v})))}</div>
+  </div>
   <div class="grid g2 mt">
     <div class="card"><h3>مدل‌ها (سهم توکن)</h3>${hbars(o.models.map(m => ({n:m.model, label:modelName(m.model), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
       ${o.models.some(m=>!m.known)?'<div class="small muted mt">؟ = قیمت این مدل در pricing.json نیست</div>':''}</div>
     <div class="card"><h3>ترکیب توکن‌ها</h3>
       ${hbars([['خواندن از کش',r.cacheRead],['نوشتن در کش',r.cacheWrite],['خروجی',r.output],['ورودی',r.input]].map(([n,v]) => ({n, v, txt:tok(v), tip:`${n}\n${fa(v)} توکن`})))}
       <div class="small muted mt">${fa(cacheRate,1)}٪ توکن‌ها از کش خوانده شده‌اند (ارزان‌ترین نوع).</div></div>
+  </div>
+  <div class="grid g2 mt">
+    <div class="card"><h3>دوره‌ها</h3><table>
+      <tr><th></th><th>هزینه</th><th>توکن</th><th>فراخوانی</th></tr>
+      ${[['امروز',o.today],['۷ روز اخیر',o.week],['۳۰ روز اخیر',o.month]].map(([l,x]) => `<tr><td>${l}</td><td>${usd(x.cost)}</td><td>${tok(x.total)}</td><td>${fa(x.calls)}</td></tr>`).join('')}
+    </table></div>
+    <div class="card"><h3>کیفیت کار (بازه انتخابی)</h3><dl class="kv">
+      <dt>فراخوانی به ازای هر پیام</dt><dd>${fa(o.turns ? r.calls / o.turns : 0, 1)}</dd>
+      <dt>خطای ابزار</dt><dd>${fa(o.errors)}</dd>
+      <dt>میانگین هزینه هر نشست</dt><dd>${usd(o.sessions ? r.cost / o.sessions : 0)}</dd>
+      <dt>میانگین هزینه هر پیام</dt><dd>${usd(o.turns ? r.cost / o.turns : 0)}</dd></dl></div>
   </div>`;
 };
 
 V.projects = async () => {
-  const rows = await api('/api/projects?days=' + st.days);
+  const rows = await api('/api/projects?' + rq());
   V._projects = rows;
   return `<div class="card">${table([
     ['پروژه', p => `<div class="ltr" style="text-align:right">${esc(p.name)}</div>`],
@@ -299,23 +392,8 @@ async function sessionView(id){
   <div class="card mt chat"><h3>گفت‌وگو (${fa(s.items.length)} مورد)</h3>${items || '<div class="empty">خالی</div>'}</div>`;
 }
 
-V.analytics = async () => {
-  const o = await api('/api/overview?days=' + st.days);
-  return `<div class="card"><h3>نقشه فعالیت (تعداد فراخوانی مدل در هر ساعت)</h3>${heatmap(o.heat)}</div>
-  <div class="card mt"><h3>توکن روزانه</h3>${barChart(o.daily.map(d => ({v:d.tokens, label:df.format(new Date(d.day)), tip:`${df.format(new Date(d.day))}\n${tok(d.tokens)} توکن\n${usd(d.cost)}`})), v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K'))}</div>
-  <div class="grid g2 mt">
-    <div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.map(([n,v]) => ({n, v})))}</div>
-    <div class="card"><h3>کیفیت کار</h3><dl class="kv">
-      <dt>پیام شما</dt><dd>${fa(o.turns)}</dd><dt>فراخوانی مدل</dt><dd>${fa(o.range.calls)}</dd>
-      <dt>فراخوانی به ازای هر پیام</dt><dd>${fa(o.turns ? o.range.calls / o.turns : 0, 1)}</dd>
-      <dt>خطای ابزار</dt><dd>${fa(o.errors)}</dd>
-      <dt>میانگین هزینه هر نشست</dt><dd>${usd(o.sessions ? o.range.cost / o.sessions : 0)}</dd>
-      <dt>میانگین هزینه هر پیام</dt><dd>${usd(o.turns ? o.range.cost / o.turns : 0)}</dd></dl></div>
-  </div>`;
-};
-
 V.skills = async () => {
-  const [o, c] = await Promise.all([api('/api/overview?days=' + st.days), api('/api/config')]);
+  const [o, c] = await Promise.all([api('/api/overview?' + rq()), api('/api/config')]);
   const used = Object.fromEntries((await api('/api/overview?days=0')).skills);
   const count = n => used[n] ?? Object.entries(used).filter(([k]) => k.split(':').pop() === n).reduce((a,[,v]) => a+v, 0);
   return `<div class="grid g2">
@@ -379,7 +457,9 @@ function go(tab){ st.tab = tab; st.session = null; save(); render(); }
 async function render(keepFocus){
   $('#nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab));
   $('#title').textContent = TABS.find(t => t[0] === st.tab)[1];
-  $('#range').style.visibility = ['overview','projects','analytics','skills'].includes(st.tab) ? 'visible' : 'hidden';
+  const ranged = ['overview','projects','skills'].includes(st.tab);
+  $('#range').style.visibility = ranged ? 'visible' : 'hidden';
+  $('#custom').style.display = ranged && st.days === 'c' ? '' : 'none';
   const focus = keepFocus && document.activeElement?.id, pos = focus && document.activeElement.selectionStart;
   if (!keepFocus) $('#view').innerHTML = '<div class="empty">در حال خواندن…</div>';
   try { $('#view').innerHTML = await V[st.tab](); V[st.tab].after?.(); }
@@ -389,8 +469,26 @@ async function render(keepFocus){
 $('#nav').insertAdjacentHTML('beforeend', TABS.map(([k,l]) => `<button data-t="${k}">${l}</button>`).join(''));
 $('#nav').onclick = e => e.target.dataset.t && go(e.target.dataset.t);
 $('#range').innerHTML = RANGES.map(([d,l]) => `<button data-d="${d}">${l}</button>`).join('');
-$('#range').onclick = e => { if (e.target.dataset.d == null) return; st.days = +e.target.dataset.d; save(); paintRange(); render(); };
-const paintRange = () => $('#range').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.d === st.days));
+$('#range').onclick = e => {
+  const d = e.target.dataset.d;
+  if (d == null) return;
+  st.days = d === 'c' ? 'c' : +d;
+  if (d === 'c' && !st.from) { const t = new Date(); st.to = iso(t); t.setDate(t.getDate() - 29); st.from = iso(t); }
+  save(); paintRange(); render();
+};
+const paintRange = () => {
+  $('#range').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.d === String(st.days)));
+  if (st.from) { $('#jfrom').value = jstr(isoDate(st.from)); $('#jto').value = jstr(isoDate(st.to)); }
+};
+function applyCustom(){
+  const f = parseJ($('#jfrom').value), t = parseJ($('#jto').value);
+  $('#jfrom').classList.toggle('bad', !f); $('#jto').classList.toggle('bad', !t);
+  if (!f || !t) return;
+  [st.from, st.to] = f <= t ? [iso(f), iso(t)] : [iso(t), iso(f)];
+  save(); paintRange(); render();
+}
+$('#japply').onclick = applyCustom;
+$('#custom').onkeydown = e => e.key === 'Enter' && applyCustom();
 const applyTheme = () => st.theme ? document.documentElement.dataset.theme = st.theme : delete document.documentElement.dataset.theme;
 $('#theme').onclick = () => { st.theme = ({undefined:'dark', dark:'light', light:undefined})[st.theme]; applyTheme(); save(); };
 // tooltip

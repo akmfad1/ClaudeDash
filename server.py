@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,8 @@ HERE = Path(__file__).resolve().parent
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 PROJECTS = CLAUDE / "projects"
 CLAUDE_JSON = Path.home() / ".claude.json"
+CREDS = CLAUDE / ".credentials.json"
+USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 PRICING = {k: v for k, v in json.loads((HERE / "pricing.json").read_text("utf-8")).items() if not k.startswith("_")}
 COMMAND_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 BLOCK = timedelta(hours=5)
@@ -210,7 +213,7 @@ class Index:
                 dt = parse_ts(ts)
                 if dt:
                     msgs.append({"t": dt, "s": sid, "m": model, "i": i, "o": o, "w": w5 + w1, "r": r,
-                                 "tok": tok, "c": c})
+                                 "tok": tok, "c": c, "sub": f["sub"]})
         msgs.sort(key=lambda m: m["t"])
         self.sessions, self.msgs = sessions, msgs
 
@@ -228,8 +231,17 @@ INDEX = Index()
 
 # ---------------------------------------------------------------- aggregates
 
-def since(days):
-    return None if not days else datetime.now().astimezone() - timedelta(days=days)
+def window(q):
+    """(start, end) from ?days=N or ?from=YYYY-MM-DD&to=YYYY-MM-DD (local days, end inclusive)."""
+    if q.get("from") and q.get("to"):
+        day = lambda s: datetime.strptime(s, "%Y-%m-%d").astimezone()
+        return day(q["from"]), day(q["to"]) + timedelta(days=1)
+    days = int(q.get("days") or 0)
+    return (datetime.now().astimezone() - timedelta(days=days) if days else None), None
+
+
+def in_window(t, w):
+    return (not w[0] or t >= w[0]) and (not w[1] or t < w[1])
 
 
 def tok_sum(rows):
@@ -256,9 +268,8 @@ def blocks_now(msgs):
             "minutesLeft": int((start + BLOCK - now).total_seconds() // 60), "burnPerMin": s["total"] / elapsed, **s}
 
 
-def overview(days):
-    cut = since(days)
-    rows = [m for m in INDEX.msgs if not cut or m["t"] >= cut]
+def overview(w):
+    rows = [m for m in INDEX.msgs if in_window(m["t"], w)]
     now = datetime.now().astimezone()
     today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
     daily, heat, models = defaultdict(lambda: [0.0, 0]), [[0] * 24 for _ in range(7)], defaultdict(list)
@@ -274,7 +285,7 @@ def overview(days):
         tools.update(s["tools"]); skills.update(s["skills"]); mcp.update(s["mcp"]); agents.update(s["agents"])
     return {
         "range": tok_sum(rows),
-        "today": tok_sum(m for m in rows if m["t"] >= today0),
+        "today": tok_sum(m for m in INDEX.msgs if m["t"] >= today0),
         "week": tok_sum(m for m in INDEX.msgs if m["t"] >= now - timedelta(days=7)),
         "month": tok_sum(m for m in INDEX.msgs if m["t"] >= now - timedelta(days=30)),
         "sessions": len(active), "projects": len({s["project"] for s in sess}),
@@ -296,11 +307,10 @@ def session_row(s):
         "models": s["models"].most_common(), "topTools": s["tools"].most_common(5)}
 
 
-def projects(days):
-    cut = since(days)
+def projects(w):
     out = {}
     for s in INDEX.sessions.values():
-        if cut and (not s["last"] or parse_ts(s["last"]) < cut):
+        if (w[0] and (not s["last"] or parse_ts(s["last"]) < w[0])) or (w[1] and (not s["first"] or parse_ts(s["first"]) >= w[1])):
             continue
         p = out.setdefault(s["project"], {"key": s["project"], "name": s["projectName"], "sessions": 0,
                                           "cost": 0.0, "tokens": 0, "calls": 0, "turns": 0, "last": None,
@@ -448,6 +458,63 @@ def config():
     }
 
 
+# ---------------------------------------------------------------- plan limits
+
+_limits = {"t": 0, "v": None}
+
+
+def plan_limits():
+    """5-hour / weekly plan usage as the Claude app shows it. The local OAuth token is sent only to
+    api.anthropic.com (read-only, cached 2 minutes); it is never returned to the page."""
+    if time.time() - _limits["t"] < 120:
+        return _limits["v"]
+    oauth = read_json(CREDS).get("claudeAiOauth") or {}
+    if not oauth.get("accessToken"):
+        v = {"error": "توکن ورود Claude Code پیدا نشد"}
+    elif oauth.get("expiresAt", 0) / 1000 < time.time():
+        v = {"error": "توکن ورود منقضی شده؛ Claude Code را یک بار باز کنید تا تازه شود"}
+    else:
+        req = urllib.request.Request(USAGE_URL, headers={
+            "Authorization": "Bearer " + oauth["accessToken"], "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": "claudedash"})
+        try:
+            j = json.loads(urllib.request.urlopen(req, timeout=10).read())
+            wins = [{"kind": x.get("kind"), "group": x.get("group"), "pct": x.get("percent"),
+                     "resetsAt": x.get("resets_at"), "severity": x.get("severity")} for x in j.get("limits") or []]
+            for k, kind, group in (("five_hour", "session", "session"), ("seven_day", "weekly_all", "weekly")):
+                if not wins and j.get(k):
+                    wins.append({"kind": kind, "group": group, "pct": j[k].get("utilization"),
+                                 "resetsAt": j[k].get("resets_at")})
+            v = {"plan": oauth.get("subscriptionType"), "windows": wins,
+                 "extra": bool((j.get("extra_usage") or {}).get("is_enabled"))}
+        except (OSError, ValueError) as e:
+            v = {"error": f"خواندن از سرور Anthropic ممکن نشد ({e})"}
+    _limits.update(t=time.time(), v=v)
+    return v
+
+
+def limits():
+    v = dict(plan_limits())
+    week = next((w for w in v.get("windows", []) if w["kind"] == "weekly_all"), None)
+    reset = week and parse_ts(week["resetsAt"])
+    cut = reset - timedelta(days=7) if reset else datetime.now().astimezone() - timedelta(days=7)
+    rows = [m for m in INDEX.msgs if m["t"] >= cut]
+    tot, cost, per = sum(m["tok"] for m in rows) or 1, sum(m["c"] for m in rows) or 1, Counter()
+    for m in rows:
+        per[m["s"]] += m["tok"]
+    top = per.most_common(1)
+    s = top and INDEX.sessions.get(top[0][0])
+    v["signals"] = {
+        "since": cut.isoformat(),
+        "bigCtx": sum(m["tok"] for m in rows if m["i"] + m["w"] + m["r"] > 150_000) / tot,
+        "heavy": sum(m["c"] for m in rows if re.search("opus|fable|mythos", m["m"])) / cost,
+        "sub": sum(m["tok"] for m in rows if m["sub"]) / tot,
+        "top": s and {"id": s["id"], "title": s["title"] or s["prompt"] or s["id"], "share": top[0][1] / tot},
+    }
+    v["block"] = blocks_now(INDEX.msgs)
+    return v
+
+
 # ---------------------------------------------------------------- live
 
 def live(minutes=30):
@@ -508,12 +575,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
-        days = int(q.get("days") or 0)
         if u.path in ("/", "/index.html"):
             return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
         routes = {
-            "/api/overview": lambda: overview(days),
-            "/api/projects": lambda: projects(days),
+            "/api/overview": lambda: overview(window(q)),
+            "/api/projects": lambda: projects(window(q)),
+            "/api/limits": limits,
             "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200)),
             "/api/session": lambda: session_detail(q.get("id", "")),
             "/api/config": config,
@@ -531,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 4848
+    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(os.environ.get("PORT", 4848))
     t0 = time.time()
     INDEX.refresh()
     print(f"Indexed {len(INDEX.sessions)} sessions / {len(INDEX.msgs)} API calls in {time.time() - t0:.1f}s")
