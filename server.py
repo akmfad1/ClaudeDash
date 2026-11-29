@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 from collections import Counter, defaultdict
@@ -460,19 +461,20 @@ def config():
 
 # ---------------------------------------------------------------- plan limits
 
-_limits = {"t": 0, "v": None}
+_limits = {"until": 0, "v": None, "ok": None}
 
 
 def plan_limits():
     """5-hour / weekly plan usage as the Claude app shows it. The local OAuth token is sent only to
-    api.anthropic.com (read-only, cached 2 minutes); it is never returned to the page."""
-    if time.time() - _limits["t"] < 120:
+    api.anthropic.com (read-only, cached 2 minutes); it is never returned to the page. When a read
+    fails the last good reading is kept (with "stale"); a 429 waits Retry-After, at least 5 minutes."""
+    if time.time() < _limits["until"]:
         return _limits["v"]
-    oauth = read_json(CREDS).get("claudeAiOauth") or {}
+    ttl, oauth = 120, read_json(CREDS).get("claudeAiOauth") or {}
     if not oauth.get("accessToken"):
-        v = {"error": "توکن ورود Claude Code پیدا نشد"}
+        err = "توکن ورود Claude Code پیدا نشد"
     elif oauth.get("expiresAt", 0) / 1000 < time.time():
-        v = {"error": "توکن ورود منقضی شده؛ Claude Code را یک بار باز کنید تا تازه شود"}
+        err = "توکن ورود منقضی شده؛ Claude Code را یک بار باز کنید تا تازه شود"
     else:
         req = urllib.request.Request(USAGE_URL, headers={
             "Authorization": "Bearer " + oauth["accessToken"], "anthropic-beta": "oauth-2025-04-20",
@@ -481,15 +483,25 @@ def plan_limits():
             j = json.loads(urllib.request.urlopen(req, timeout=10).read())
             wins = [{"kind": x.get("kind"), "group": x.get("group"), "pct": x.get("percent"),
                      "resetsAt": x.get("resets_at"), "severity": x.get("severity")} for x in j.get("limits") or []]
-            for k, kind, group in (("five_hour", "session", "session"), ("seven_day", "weekly_all", "weekly")):
-                if not wins and j.get(k):
+            for k, kind, group in (("five_hour", "session", "session"), ("seven_day", "weekly_all", "weekly")) * (not wins):
+                if j.get(k):
                     wins.append({"kind": kind, "group": group, "pct": j[k].get("utilization"),
                                  "resetsAt": j[k].get("resets_at")})
-            v = {"plan": oauth.get("subscriptionType"), "windows": wins,
+            v = {"plan": oauth.get("subscriptionType"), "windows": wins, "at": datetime.now().astimezone().isoformat(),
                  "extra": bool((j.get("extra_usage") or {}).get("is_enabled"))}
+            _limits.update(until=time.time() + ttl, v=v, ok=v)
+            return v
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                wait = e.headers.get("Retry-After") or ""
+                ttl = max(int(wait) if wait.isdigit() else 0, 300)
+                err = "سرور Anthropic موقتاً درخواست‌ها را محدود کرده (429)"
+            else:
+                err = f"خواندن از سرور Anthropic ممکن نشد ({e})"
         except (OSError, ValueError) as e:
-            v = {"error": f"خواندن از سرور Anthropic ممکن نشد ({e})"}
-    _limits.update(t=time.time(), v=v)
+            err = f"خواندن از سرور Anthropic ممکن نشد ({e})"
+    v = {**_limits["ok"], "stale": err} if _limits["ok"] else {"error": err}
+    _limits.update(until=time.time() + ttl, v=v)
     return v
 
 
@@ -604,9 +616,16 @@ def main():
     print(f"Indexed {len(INDEX.sessions)} sessions / {len(INDEX.msgs)} API calls in {time.time() - t0:.1f}s")
     url = f"http://127.0.0.1:{port}/"
     print(f"ClaudeDash: {url}")
+    ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"   # Windows would let a 2nd copy share the port
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError:
+        if "--open" in sys.argv:
+            webbrowser.open(url)
+        sys.exit(f"ClaudeDash is already running on port {port}: {url}")
     if "--open" in sys.argv:
         webbrowser.open(url)
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    srv.serve_forever()
 
 
 if __name__ == "__main__":

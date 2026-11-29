@@ -279,7 +279,8 @@ function limitCards(l){
   const b = l.block || {};
   const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
   if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}</div>${local}</div>`;
-  return l.windows.map(w => {
+  const stale = l.stale ? `<div class="card"><div class="small" style="color:var(--warn)">${esc(l.stale)}؛ آخرین داده ${ago(l.at)}</div></div>` : '';
+  return stale + l.windows.map(w => {
     const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
     const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
     return `<div class="card stat lim"><h3>${LIMIT_NAMES[w.kind] || esc(w.kind)}</h3>
