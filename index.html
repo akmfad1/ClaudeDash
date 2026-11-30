@@ -150,14 +150,14 @@ const TABS = [
   ['overview','نمای کلی'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],
   ['skills','مهارت‌ها و MCP'],['config','پیکربندی'],['live','زنده'],
 ];
-const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['c','دلخواه']];
+const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['p','دوره پلن'],['c','دلخواه']];
 const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos'];
 const st = {tab:'overview', days:30, project:'', q:'', live:null, sort:{k:'last', dir:'desc'}, psort:{k:'cost', dir:'desc'}};
 try { Object.assign(st, JSON.parse(localStorage.getItem('cd') || '{}')); } catch {}
 if (!TABS.some(t => t[0] === st.tab)) st.tab = 'overview';
 const $ = s => document.querySelector(s);
 const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir, sort:st.sort, psort:st.psort})); } catch {} };
-const rq = () => st.days === 't' ? `from=${iso(new Date())}&to=${iso(new Date())}` : st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
+const rq = () => st.days === 'p' ? 'period=plan' : st.days === 't' ? `from=${iso(new Date())}&to=${iso(new Date())}` : st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
 
 // ---------- Jalali dates (Intl does Gregorian -> Jalali; the reverse is a short search)
 const jfmt = new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', {year:'numeric', month:'numeric', day:'numeric'});
@@ -225,7 +225,7 @@ function barChart(rows, fmt){
   const ticks = [0, .5, 1].map(f => max * f);
   const every = Math.ceil(rows.length / 6);
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
-  ticks.forEach(t => s += `<line class="grid-l" x1="${P.l}" x2="${W-P.r}" y1="${y(t)}" y2="${y(t)}"/><text class="ax" x="${P.l-6}" y="${y(t)+4}" text-anchor="end">${esc(fmt(t,true))}</text>`);
+  ticks.forEach(t => s += `<line class="grid-l" x1="${P.l}" x2="${W-P.r}" y1="${y(t)}" y2="${y(t)}"/><text class="ax" direction="ltr" x="${P.l-6}" y="${y(t)+4}" text-anchor="end">${esc(fmt(t,true))}</text>`);
   rows.forEach((r, i) => {
     const x = P.l + i * step + 1, top = y(r.v), h = H - P.b - top, rad = Math.min(4, h, bw/2);
     if (h > 0.5) s += `<path class="b" d="M${x},${H-P.b} V${top+rad} Q${x},${top} ${x+rad},${top} H${x+bw-rad} Q${x+bw},${top} ${x+bw},${top+rad} V${H-P.b} Z"/>`;
@@ -301,9 +301,13 @@ function limitCards(l){
   return stale + l.windows.map(w => {
     const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
     const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
+    // any lead over elapsed time is 'fast', the same condition under which tips() predicts running out
+    const pace = w.pct >= 100 ? 'سهمیه پر شده' : w.pct > at ? 'مصرف تند' : at - w.pct <= 5 ? 'مصرف متعادل' : 'مصرف آرام';
+    // an idle window has no reset time, so there is no elapsed time to compare with
     return `<div class="card stat lim"><h3>${LIMIT_NAMES[w.kind] || esc(w.kind)}</h3>
       <div class="v">${fa(w.pct)}٪</div>
-      <div class="meter" data-tip="نوار: سهمیه مصرف‌شده\nخط: زمان گذشته از پنجره (${fa(at)}٪)"><i class="${sev}" style="width:${Math.min(100, w.pct)}%"></i><b style="--at:${at}%"></b></div>
+      <div class="meter" data-tip="نوار: سهمیه مصرف‌شده (${fa(w.pct)}٪)${w.resetsAt ? `\nخط: زمان سپری‌شده (${fa(at)}٪)\nنوار جلوتر از خط = خطر تمام شدن پیش از ریست` : ''}"><i class="${sev}" style="width:${Math.min(100, w.pct)}%"></i>${w.resetsAt ? `<b style="--at:${at}%"></b>` : ''}</div>
+      ${w.resetsAt ? `<div class="small">${pace} · ${fa(at)}٪ زمان گذشته</div>` : ''}
       <div class="small">ریست: ${when(w.resetsAt)}</div><div class="small muted">${dur(left)} دیگر</div>
       ${w.group === 'session' ? local : ''}</div>`;
   }).join('');
@@ -617,7 +621,7 @@ $('#range').innerHTML = RANGES.map(([d,l]) => `<button data-d="${d}">${l}</butto
 $('#range').onclick = e => {
   const d = e.target.dataset.d;
   if (d == null) return;
-  st.days = d === 'c' || d === 't' ? d : +d;
+  st.days = ['c','t','p'].includes(d) ? d : +d;
   if (d === 'c' && !st.from) { const t = new Date(); st.to = iso(t); t.setDate(t.getDate() - 29); st.from = iso(t); }
   save(); paintRange(); render();
 };

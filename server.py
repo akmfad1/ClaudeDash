@@ -256,7 +256,13 @@ INDEX = Index()
 # ---------------------------------------------------------------- aggregates
 
 def window(q):
-    """(start, end) from ?days=N or ?from=YYYY-MM-DD&to=YYYY-MM-DD (local days, end inclusive)."""
+    """(start, end) from ?days=N, ?from=YYYY-MM-DD&to=YYYY-MM-DD (local days, end inclusive)
+    or ?period=plan (since the last plan renewal)."""
+    if q.get("period") == "plan":
+        renewal = parse_ts(read_json(LOCAL).get("renewal"))
+        if not renewal:
+            raise ValueError("تاریخ تمدید پلن ثبت نشده است (README، بخش تمدید پلن)")
+        return period_start(renewal.astimezone(timezone.utc), datetime.now(timezone.utc)), None
     if q.get("from") and q.get("to"):
         day = lambda s: datetime.strptime(s, "%Y-%m-%d").astimezone()
         return day(q["from"]), day(q["to"]) + timedelta(days=1)
@@ -655,13 +661,25 @@ def _plan_limits():
     return v
 
 
+def month_shift(anchor, n):
+    """anchor moved by n months; the day is clamped in shorter months."""
+    y, m = divmod(anchor.year * 12 + anchor.month - 1 + n, 12)
+    return anchor.replace(year=y, month=m + 1, day=min(anchor.day, calendar.monthrange(y, m + 1)[1]))
+
+
 def next_renewal(anchor, now):
-    """First monthly repeat of anchor after now; the day is clamped in shorter months."""
+    """First monthly repeat of anchor after now."""
     for n in range((now.year - anchor.year) * 12 + now.month - anchor.month, 10 ** 6):
-        y, m = divmod(anchor.year * 12 + anchor.month - 1 + max(n, 0), 12)
-        d = anchor.replace(year=y, month=m + 1, day=min(anchor.day, calendar.monthrange(y, m + 1)[1]))
+        d = month_shift(anchor, max(n, 0))
         if d > now:
             return d
+
+
+def period_start(anchor, now):
+    """Last monthly repeat of anchor up to now; anchor itself may lie ahead."""
+    n = (now.year - anchor.year) * 12 + now.month - anchor.month
+    d = month_shift(anchor, n)
+    return d if d <= now else month_shift(anchor, n - 1)
 
 
 def limits():
