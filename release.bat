@@ -14,7 +14,7 @@ git merge-base --is-ancestor origin/master HEAD || (echo master is behind origin
 git rev-parse -q --verify refs/tags/v%~1 >nul && (echo v%~1 already exists.& exit /b 1)
 call gh auth status >nul 2>&1 || (echo GitHub CLI is not logged in: gh auth login& exit /b 1)
 
-call build.bat || exit /b 1
+call "%~dp0build.bat" || exit /b 1
 
 rem release notes: commit subjects since the previous tag
 set "range=HEAD"
