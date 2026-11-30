@@ -591,7 +591,12 @@ def run_claude(d):
     cwd, prompt = str(d.get("cwd") or ""), str(d.get("prompt") or "").strip()
     if not Path(cwd).is_dir():
         return {"error": "پوشه پیدا نشد"}
-    subprocess.Popen([find_claude()] + ([prompt] if prompt else []), cwd=cwd,
+    exe = find_claude()
+    # A batch file (npm's claude.cmd) goes through cmd.exe, where quoting does not stop these from running commands.
+    if exe.lower().endswith((".cmd", ".bat")) and set(prompt) & set('"&|<>^%!\r\n'):
+        return {"error": 'با claude.cmd این نویسه‌ها در دستور مجاز نیست: " & | < > ^ % ! و خط تازه'}
+    # "--": a prompt starting with "-" must not be read as an option
+    subprocess.Popen([exe] + (["--", prompt] if prompt else []), cwd=cwd,
                      creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
     return {"ok": True}
 
@@ -800,7 +805,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def local_host(self):
+        """False (after a 403) unless addressed by a local name: stops DNS rebinding."""
+        if self.headers.get("Host") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            return True
+        self.send(403, {"error": "forbidden"})
+        return False
+
     def do_GET(self):
+        if not self.local_host():
+            return
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/index.html"):
@@ -828,9 +842,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def page_post(self, fn):
         # Starts programs or edits settings: only the dashboard page itself may call it. A custom header can't be sent
-        # cross-site without a CORS preflight (never granted), and the Host check stops DNS rebinding.
-        if (self.headers.get("X-ClaudeDash") != "1"
-                or self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")):
+        # cross-site without a CORS preflight (never granted).
+        if self.headers.get("X-ClaudeDash") != "1":
             return self.send(403, {"error": "forbidden"})
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -840,9 +853,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(400 if "error" in res else 200, res)
 
     def renewal_post(self):
-        # From extension/ only: a web page can't forge a chrome-extension:// Origin; Host stops DNS rebinding.
-        if (not (self.headers.get("Origin") or "").startswith("chrome-extension://")
-                or self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")):
+        # From extension/ only: a web page can't forge a chrome-extension:// Origin.
+        if not (self.headers.get("Origin") or "").startswith("chrome-extension://"):
             return self.send(403, {"error": "forbidden"})
         try:
             value = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))["renewal"]
@@ -856,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Claude Code hooks (curl from settings.json); refused for browser pages, which send Origin."""
+        if not self.local_host():
+            return
         page = {"/api/run": run_claude, "/api/settings": set_setting}.get(urlparse(self.path).path)
         if page:
             return self.page_post(page)

@@ -271,7 +271,7 @@ function tips(l){
   for (const w of l.windows || []) {
     if (w.pct == null || !w.resetsAt) continue;
     const reset = new Date(w.resetsAt), left = reset - now, frac = Math.max(.02, 1 - left / span(w));
-    if (w.pct >= 100) { out.push(['crit', `${LIMIT_NAMES[w.kind] || w.kind} پر شده؛ ${when(reset)} (${dur(left)} دیگر) آزاد می‌شود.`]); continue; }
+    if (w.pct >= 100) { out.push(['crit', `${LIMIT_NAMES[w.kind] || esc(w.kind)} پر شده؛ ${when(reset)} (${dur(left)} دیگر) آزاد می‌شود.`]); continue; }
     if (w.group === 'session') {
       const hitIn = (100 - w.pct) / (w.pct / (span(w) * frac));
       if (w.pct >= 40 && hitIn < left)

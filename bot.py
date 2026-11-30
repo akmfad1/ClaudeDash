@@ -3,7 +3,7 @@
 
     python bot.py            (settings in bot.json next to this file; see bot.example.json)
 
-Only the chat_id in bot.json is served. Runs use `claude -p` with the stream-json SDK protocol,
+Only the private chat named by chat_id in bot.json is served. Runs use `claude -p` with the stream-json SDK protocol,
 so every permission prompt of a run arrives here and is answered with Telegram buttons.
 Stdlib only; reuses the dashboard's parsing from server.py.
 """
@@ -25,7 +25,9 @@ from pathlib import Path
 import server as dash
 
 CFG = dash.read_json(dash.HERE / "bot.json")
-TOKEN, CHAT = CFG.get("token"), int(CFG.get("chat_id") or 0)
+TOKEN = CFG.get("token")
+# Private chats only (group ids are negative): in a group every member could run Claude Code and read the reports.
+CHAT = max(int(CFG.get("chat_id") or 0), 0)
 IDLE_CLOSE = 30 * 60      # close a finished run's process after this long without a message
 ASK_TIMEOUT = 15 * 60     # unanswered permission prompts are denied after this long (hook: left to the app)
 AWAY_AFTER = float(CFG.get("away_minutes", 3)) * 60   # hooks use Telegram only after this long without keyboard/mouse
@@ -737,6 +739,8 @@ def handle(u):
     m = u.get("message") or {}
     chat, text = m.get("chat", {}).get("id"), (m.get("text") or "").strip()
     if not CHAT:
+        if m.get("chat", {}).get("type") != "private":
+            return
         log(f"chat_id پیام‌دهنده: {chat}")
         return tg("sendMessage", chat_id=chat, text=f"شناسه گفت‌وگوی شما: {chat}\nآن را به‌عنوان chat_id در bot.json بگذارید و ربات را دوباره اجرا کنید.")
     if chat != CHAT or not text:
@@ -838,7 +842,7 @@ def main():
     if CHAT:
         send("🤖 ربات ClaudeDash روشن شد. ❓ راهنما", reply_markup=MAIN_KB)
     else:
-        log("chat_id در bot.json نیست؛ یک پیام به ربات بفرستید تا شناسه‌تان را بگوید.")
+        log("chat_id در bot.json نیست (یا گروه است)؛ در گفت‌وگوی خصوصی به ربات پیام بدهید تا شناسه‌تان را بگوید.")
     log("bot running")
     offset = 0
     while True:
