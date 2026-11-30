@@ -32,6 +32,7 @@ IDLE_CLOSE = 30 * 60      # close a finished run's process after this long witho
 ASK_TIMEOUT = 15 * 60     # unanswered permission prompts are denied after this long (hook: left to the app)
 AWAY_AFTER = float(CFG.get("away_minutes", 3)) * 60   # hooks use Telegram only after this long without keyboard/mouse
 DENY = {"behavior": "deny", "message": "The user denied this from Telegram."}
+NO_CLAUDE = 'Claude Code پیدا نشد؛ مسیر کامل آن را در کلید "claude" فایل bot.json بنویسید.'
 
 FA = str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫")
 WEEKDAYS = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"]
@@ -146,11 +147,16 @@ def describe(tool, inp):
 # ---------------------------------------------------------------- claude runs
 
 def find_claude():
+    """The "claude" key of bot.json, else the newest claude.exe of the native installer and the desktop app,
+    else whatever is on PATH (winget, or npm's claude.cmd)."""
     if CFG.get("claude"):
         return CFG["claude"]
-    base = Path(os.environ.get("LOCALAPPDATA", "")) / "Claude-3p" / "claude-code"
-    exes = sorted(base.glob("*/*/claude.exe"), key=lambda p: p.stat().st_mtime)
-    return str(exes[-1]) if exes else shutil.which("claude") or "claude"
+    local, roaming = (Path(os.environ.get(k, "")) for k in ("LOCALAPPDATA", "APPDATA"))
+    exes = [Path.home() / ".local" / "bin" / "claude.exe",
+            *(local / "Claude-3p" / "claude-code").glob("*/*/claude.exe"),
+            *(roaming / "Claude" / "claude-code").glob("*/*/claude.exe")]
+    exes = [p for p in exes if p.is_file()]
+    return str(max(exes, key=lambda p: p.stat().st_mtime)) if exes else shutil.which("claude") or "claude"
 
 
 class Run:
@@ -424,7 +430,10 @@ def start(cwd, prompt, resume=None):
         old.close()
     if not Path(cwd).is_dir():
         return send(f"پوشه پیدا نشد: {cwd}")
-    state["run"] = Run(cwd, prompt, resume)
+    try:
+        state["run"] = Run(cwd, prompt, resume)
+    except FileNotFoundError:
+        send(NO_CLAUDE)
 
 
 # ---------------------------------------------------------------- commands

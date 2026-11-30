@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ClaudeDash - a lightweight local dashboard for Claude Code usage.
 
-Reads only local files under ~/.claude (stdlib only, no hooks, nothing leaves the
-machine) and serves a Persian RTL page plus a small JSON API on 127.0.0.1.
+Reads Claude Code's files under ~/.claude (stdlib only) and serves a Persian RTL page
+plus a small JSON API on 127.0.0.1. Its one outside request: plan limits from
+api.anthropic.com with Claude Code's login token.
 
     python server.py [--port 4848] [--open]
 """
@@ -587,7 +588,7 @@ def run_dirs():
 
 def run_claude(d):
     """Open interactive Claude Code in a new console window in d["cwd"], with d["prompt"] (e.g. "/skill args")."""
-    from bot import find_claude   # bot imports this module; import late
+    from bot import NO_CLAUDE, find_claude   # bot imports this module; import late
     cwd, prompt = str(d.get("cwd") or ""), str(d.get("prompt") or "").strip()
     if not Path(cwd).is_dir():
         return {"error": "پوشه پیدا نشد"}
@@ -596,8 +597,11 @@ def run_claude(d):
     if exe.lower().endswith((".cmd", ".bat")) and set(prompt) & set('"&|<>^%!\r\n'):
         return {"error": 'با claude.cmd این نویسه‌ها در دستور مجاز نیست: " & | < > ^ % ! و خط تازه'}
     # "--": a prompt starting with "-" must not be read as an option
-    subprocess.Popen([exe] + (["--", prompt] if prompt else []), cwd=cwd,
-                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    try:
+        subprocess.Popen([exe] + (["--", prompt] if prompt else []), cwd=cwd,
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    except FileNotFoundError:
+        return {"error": NO_CLAUDE}
     return {"ok": True}
 
 

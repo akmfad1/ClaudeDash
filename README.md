@@ -4,9 +4,54 @@
 
 ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا مورد تأیید آن نیست. Claude و Claude Code نشان‌های Anthropic هستند.
 
-- فایل‌های محلی `~/.claude` و `~/.claude.json` را می‌خواند. تنها ارتباط بیرونی: خواندن درصد محدودیت‌های پلن از `api.anthropic.com/api/oauth/usage` با توکن ورود Claude Code (`~/.claude/.credentials.json`)، هر ۲ دقیقه حداکثر یک بار؛ توکن به صفحه داده نمی‌شود.
-- Python 3.9+ لازم است، بدون build و بدون hook. فقط آیکون کنار ساعت (`app.py`) به `pystray` و `Pillow` نیاز دارد (`pip install pystray pillow`)؛ `server.py` و `bot.py` به تنهایی بسته‌ای نمی‌خواهند.
+![نمای کلی ClaudeDash با داده ساختگی](docs/screenshot.png)
+
+(تصویر با داده ساختگی است. [English summary](#english) در پایان صفحه.)
+
+- فقط ویندوز. داده‌ها را از فایل‌های محلی `~/.claude` و `~/.claude.json` می‌خواند.
 - سرور فقط روی `127.0.0.1` گوش می‌دهد.
+
+ارتباط‌های بیرونی:
+
+| مقصد | کی | چه چیزی |
+|---|---|---|
+| `api.anthropic.com/api/oauth/usage` | برای کارت محدودیت‌ها و گزارش ربات؛ حداکثر هر ۵ دقیقه یک بار (پس از خطای 429 فاصله تا ۱ ساعت بیشتر می‌شود) | توکن ورود Claude Code (`~/.claude/.credentials.json`)؛ توکن به صفحه داده نمی‌شود. این نشانی مستند رسمی ندارد |
+| `fonts.googleapis.com` و `fonts.gstatic.com` | باز شدن داشبورد در مرورگر | دانلود فونت وزیرمتن |
+| `api.telegram.org` | فقط وقتی `bot.json` توکن دارد | گزارش‌ها، دستورها، پرسش‌های اجازه (با متن دستور یا بخشی از فایل) و پاسخ‌های Claude |
+| `claude.ai` | فقط با کلیک روی افزونه کروم | خواندن تاریخ تمدید پلن |
+
+اجراهایی که از داشبورد یا ربات شروع می‌کنید خود Claude Code هستند و مثل همیشه با Anthropic کار می‌کنند.
+
+## نصب
+
+پیش‌نیاز: ویندوز ۱۰ یا ۱۱، و Claude Code (برنامه دسکتاپ Claude یا CLI) که روی همین سیستم نصب شده و واردشده باشد.
+
+**راه ۱: برنامه آماده (بدون Python)**
+
+1. `ClaudeDash.zip` را از [Releases](https://github.com/akmfad1/ClaudeDash/releases) دانلود و در پوشه‌ای که اجازه نوشتن دارید باز کنید (نه `Program Files`).
+2. `ClaudeDash.exe` را اجرا کنید. راهنمای کامل در `START-HERE.html` کنار آن است.
+
+**راه ۲: از کد**
+
+1. Python را از [python.org](https://www.python.org/downloads/windows/) نصب کنید و گزینه **Add python.exe to PATH** را بزنید. روی Python 3.12 آزموده شده؛ نسخه‌های دیگر آزموده نشده‌اند.
+2. کد را بگیرید (یا در گیت‌هاب **Code ← Download ZIP**):
+   ```
+   git clone https://github.com/akmfad1/ClaudeDash.git
+   cd ClaudeDash
+   ```
+3. بسته‌های آیکون کنار ساعت را نصب کنید (`server.py` و `bot.py` به تنهایی بسته‌ای نمی‌خواهند):
+   ```
+   python -m pip install -r requirements.txt
+   ```
+4. `start.bat` را اجرا کنید. داشبورد در `http://127.0.0.1:4848` باز می‌شود.
+
+**اگر Claude Code پیدا نشد:** برای شروع اجرا از داشبورد و ربات، ClaudeDash تازه‌ترین `claude.exe` را از نصب رسمی CLI
+(`%USERPROFILE%\.local\bin`) و برنامه دسکتاپ برمی‌دارد و اگر نبود، `claude` را در `PATH` می‌جوید. مسیر دیگر را در
+`bot.json` (کنار برنامه) بنویسید؛ این کلید برای داشبورد هم است و توکن ربات لازم ندارد:
+
+```json
+{"claude": "C:\\path\\to\\claude.exe"}
+```
 
 ## اجرا
 
@@ -71,6 +116,7 @@ release.bat 1.2.3
 ## نکته‌ها
 
 - هزینه‌ها **معادل قیمت API** است، نه مبلغ اشتراک. قیمت‌ها در `pricing.json` (دلار برای هر میلیون توکن: ورودی، خروجی، خواندن کش؛ نوشتن کش = ورودی × ۱٫۲۵ یا × ۲). مدل تازه را آن‌جا اضافه کنید.
+- `pricing.json` و فهرست مدل‌ها و مقدارهای تب «پیکربندی» (`CHOICES` در `server.py`) دستی‌اند و با آمدن مدل یا نسخه تازه کهنه می‌شوند.
 - هر پاسخ مدل در فایل‌های JSONL چند بار تکرار می‌شود؛ شمارش با `message.id` یکتا می‌شود.
 - بازه زمانی: امروز، ۷ / ۳۰ / ۹۰ روز، همه، «دوره پلن» (از آخرین تمدید تا اکنون؛ به `renewal` در `local.json` نیاز دارد)، یا «دلخواه» با تاریخ شمسی (مثل `۱۴۰۵/۰۹/۰۱`، رقم فارسی یا لاتین).
 - پیشنهادها از درصد سهمیه و سرعت مصرف، و از داده‌های محلی هفته جاری (زمینه بزرگ، سهم Opus، زیرعامل‌ها، نشست پرمصرف) ساخته می‌شوند.
@@ -86,6 +132,7 @@ release.bat 1.2.3
 1. `bot.example.json` را به `bot.json` کپی کنید و `token` ربات (از BotFather) را در آن بگذارید. `bot.json` در git نمی‌رود.
 2. `start.bat` (یا `python bot.py` برای ربات تنها) را اجرا کنید و یک پیام به ربات بفرستید. ربات شناسه گفت‌وگوی شما را می‌گوید.
 3. آن عدد را در `chat_id` بگذارید و ربات را دوباره اجرا کنید. از این به بعد فقط به همین گفت‌وگو جواب می‌دهد.
+   ربات **فقط گفت‌وگوی خصوصی** را می‌پذیرد: در گروه جواب نمی‌دهد و شناسه گروه (عدد منفی) در `chat_id` نادیده گرفته می‌شود.
 4. `model` اختیاری است (مثلاً `sonnet`) و مدل اجراهایی را که از تلگرام شروع می‌شوند تعیین می‌کند.
 5. `away_minutes` (پیش‌فرض ۳): پس از این چند دقیقه بی کار با موس و کیبورد، «دور از سیستم» حساب می‌شوید و هوک‌ها از تلگرام کمک می‌گیرند.
 
@@ -122,3 +169,51 @@ release.bat 1.2.3
   ```
 - ربات باید روی همین سیستم اجرا شود و به api.telegram.org دسترسی داشته باشد. پراکسی را با متغیرهای `HTTPS_PROXY` بدهید. هیچ درگاهی باز نمی‌شود.
 - هر کس به حساب تلگرام شما دسترسی داشته باشد، می‌تواند روی این سیستم کار اجرا کند. تأیید دومرحله‌ای تلگرام را روشن نگه دارید.
+
+## محدودیت‌ها
+
+- **فقط ویندوز.** شروع با ویندوز به رجیستری (`winreg`)، تشخیص زنده بودن نشست و دوری از سیستم به توابع ویندوز، باز کردن
+  اجرا به پنجره کنسول ویندوز، هوک‌ها به `curl.exe`، اجرا به `start.bat` و نمایش نام پروژه به مسیرهای ویندوزی وابسته است.
+- درگاه 4848 در `extension/` ثابت و در دستور هوک‌ها نوشته شده است. با درگاه دیگر، افزونه کار نمی‌کند و هوک‌ها را باید اصلاح کنید.
+- افزونه کروم **آزمایشی و اختیاری** است.
+- روی رایانه‌ای که چند کاربر ویندوز دارد استفاده نکنید: `127.0.0.1` میان همه مشترک است و داشبورد ورود ندارد، پس کاربر
+  دیگر می‌تواند نشست‌های شما را بخواند و به نام شما Claude Code اجرا کند.
+- رابط فقط فارسی است.
+- نصب Claude Code با npm آزموده نشده است. با `claude.cmd`، دستورِ اجرا از داشبورد نمی‌تواند خط تازه یا
+  نویسه‌های `" & | < > ^ % !` داشته باشد.
+
+## English
+
+<div dir="ltr">
+
+ClaudeDash is a small local dashboard for [Claude Code](https://code.claude.com) usage: plan limits, cost and token
+estimates per project and session, skills and MCP usage, configuration, and an optional Telegram bot to follow, start and
+approve runs from your phone. **The interface is in Persian (right-to-left).** Windows only.
+
+ClaudeDash is an independent project, not affiliated with or endorsed by Anthropic. Claude and Claude Code are
+trademarks of Anthropic.
+
+**Install:** have Claude Code installed and signed in, then either download `ClaudeDash.zip` from
+[Releases](https://github.com/akmfad1/ClaudeDash/releases) and run `ClaudeDash.exe`, or, with Python (tested on 3.12):
+
+```
+git clone https://github.com/akmfad1/ClaudeDash.git
+cd ClaudeDash
+python -m pip install -r requirements.txt
+start.bat
+```
+
+The dashboard is served on `http://127.0.0.1:4848` only.
+
+**What leaves your machine:** plan limits are read from an undocumented `api.anthropic.com` endpoint with Claude Code's
+local login token (at most every 5 minutes); the page loads a font from Google Fonts; the Telegram bot, only if you
+configure it, sends reports, permission prompts and replies through Telegram; the experimental Chrome extension reads the
+plan renewal date from claude.ai when clicked.
+
+**Shared PCs:** the dashboard has no login and `127.0.0.1` is shared by all Windows accounts, so another user on the
+same PC could read your sessions and start Claude Code as you. Do not run it on a shared PC.
+
+**Telegram bot:** it serves one private chat only. Anyone with access to your Telegram account can run Claude Code on
+your PC, so turn on two-step verification.
+
+</div>
