@@ -143,7 +143,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
       <button class="back" id="theme" title="تغییر پوسته">◐</button>
     </div>
     <div id="view"></div>
-    <footer class="muted small">ابزار مستقل؛ وابسته به Anthropic نیست</footer>
+    <footer class="muted small">ابزار مستقل؛ وابسته به Anthropic نیست<span id="ver"></span></footer>
   </main>
 </div>
 <div id="tip"></div>
@@ -655,6 +655,9 @@ function autoRefresh(){
 setInterval(autoRefresh, 60000);
 document.addEventListener('visibilitychange', autoRefresh);
 applyTheme(); paintRange(); render();
+// this version, and a link when GitHub has a newer release
+api('/api/version').then(v => $('#ver').innerHTML = ` · نسخه <bdi>${esc(v.version)}</bdi>`
+  + (v.latest ? ` · <a href="${esc(v.url)}" target="_blank" rel="noopener">⬆ نسخه تازه <bdi>${esc(v.latest)}</bdi></a>` : '')).catch(() => {});
 </script>
 </body>
 </html>

@@ -7,6 +7,7 @@ echo %~1| findstr /r "^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul || (echo Usa
 set "branch="
 for /f %%b in ('git rev-parse --abbrev-ref HEAD') do set "branch=%%b"
 if not "%branch%"=="master" (echo Not on master.& exit /b 1)
+findstr /c:"VERSION = \"%~1\"" server.py >nul || (echo Set VERSION in server.py to %~1 and commit it first.& exit /b 1)
 git diff --quiet HEAD || (echo Uncommitted changes: commit them first.& exit /b 1)
 git fetch -q --tags origin || exit /b 1
 git merge-base --is-ancestor origin/master HEAD || (echo master is behind origin: pull first.& exit /b 1)

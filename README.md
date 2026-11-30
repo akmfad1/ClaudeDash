@@ -19,6 +19,7 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 | `fonts.googleapis.com` و `fonts.gstatic.com` | باز شدن داشبورد در مرورگر | دانلود فونت وزیرمتن |
 | `api.telegram.org` | فقط وقتی `bot.json` توکن دارد | گزارش‌ها، دستورها، پرسش‌های اجازه (با متن دستور یا بخشی از فایل) و پاسخ‌های Claude |
 | `claude.ai` | فقط با کلیک روی افزونه کروم | خواندن تاریخ تمدید پلن |
+| `api.github.com` | باز شدن داشبورد؛ حداکثر روزی یک بار | پرسیدن شماره آخرین نسخه ClaudeDash؛ داده‌ای از شما فرستاده نمی‌شود |
 
 اجراهایی که از داشبورد یا ربات شروع می‌کنید خود Claude Code هستند و مثل همیشه با Anthropic کار می‌کنند.
 
@@ -28,7 +29,7 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 
 **راه ۱: برنامه آماده (بدون Python)**
 
-1. `ClaudeDash.zip` را از [Releases](https://github.com/akmfad1/ClaudeDash/releases) دانلود و در پوشه‌ای که اجازه نوشتن دارید باز کنید (نه `Program Files`).
+1. `ClaudeDash.zip` را از [Releases](https://github.com/akmfad1/ClaudeDash/releases) دانلود و در پوشه‌ای که اجازه نوشتن دارید باز کنید (نه `Program Files`)؛ خود zip پوشه `ClaudeDash` را می‌سازد.
 2. `ClaudeDash.exe` را اجرا کنید. راهنمای کامل در `START-HERE.html` کنار آن است.
 
 **راه ۲: از کد**
@@ -44,6 +45,10 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
    python -m pip install -r requirements.txt
    ```
 4. `start.bat` را اجرا کنید. داشبورد در `http://127.0.0.1:4848` باز می‌شود.
+
+**به‌روزرسانی:** اگر نسخه تازه‌ای منتشر شده باشد، پایین داشبورد پیوند «نسخه تازه» می‌آید (چیزی خودکار دانلود یا نصب نمی‌شود).
+برنامه آماده: از منوی کنار ساعت **خروج** را بزنید و zip تازه را در پوشه‌ای که `ClaudeDash` داخل آن است باز کنید و جایگزینی فایل‌ها را بپذیرید؛ `bot.json` و `local.json` می‌مانند، ولی
+`pricing.json` جایگزین می‌شود. از کد: `git pull` و اجرای دوباره.
 
 **اگر Claude Code پیدا نشد:** برای شروع اجرا از داشبورد و ربات، ClaudeDash تازه‌ترین `claude.exe` را از نصب رسمی CLI
 (`%USERPROFILE%\.local\bin`) و برنامه دسکتاپ برمی‌دارد و اگر نبود، `claude` را در `PATH` می‌جوید. مسیر دیگر را در
@@ -98,6 +103,7 @@ build.bat
 release.bat 1.2.3
 ```
 
+پیش از آن `VERSION` در `server.py` باید همان شماره باشد (و کامیت شده باشد).
 روی `master` و بدون تغییر کامیت‌نشده: بسته را می‌سازد، `master` را push می‌کند و `ClaudeDash.zip` را با برچسب
 `v1.2.3` در Releases گیت‌هاب می‌گذارد (شرح نسخه = عنوان کامیت‌ها از برچسب قبلی). به `gh` واردشده نیاز دارد.
 از داخل Claude Code: `/release 1.2.3`.
@@ -208,7 +214,8 @@ The dashboard is served on `http://127.0.0.1:4848` only.
 **What leaves your machine:** plan limits are read from an undocumented `api.anthropic.com` endpoint with Claude Code's
 local login token (at most every 5 minutes); the page loads a font from Google Fonts; the Telegram bot, only if you
 configure it, sends reports, permission prompts and replies through Telegram; the experimental Chrome extension reads the
-plan renewal date from claude.ai when clicked.
+plan renewal date from claude.ai when clicked; once a day the dashboard asks api.github.com for the latest release number
+(nothing is downloaded or installed automatically).
 
 **Shared PCs:** the dashboard has no login and `127.0.0.1` is shared by all Windows accounts, so another user on the
 same PC could read your sessions and start Claude Code as you. Do not run it on a shared PC.

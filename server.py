@@ -2,8 +2,9 @@
 """ClaudeDash - a lightweight local dashboard for Claude Code usage.
 
 Reads Claude Code's files under ~/.claude (stdlib only) and serves a Persian RTL page
-plus a small JSON API on 127.0.0.1. Its one outside request: plan limits from
-api.anthropic.com with Claude Code's login token.
+plus a small JSON API on 127.0.0.1. Its outside requests: plan limits from
+api.anthropic.com with Claude Code's login token, and the latest release number
+from api.github.com (nothing is sent with it).
 
     python server.py [--port 4848] [--open]
 """
@@ -32,6 +33,8 @@ PROJECTS = CLAUDE / "projects"
 CLAUDE_JSON = Path.home() / ".claude.json"
 CREDS = CLAUDE / ".credentials.json"
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+VERSION = "0.1.0"   # release.bat refuses to publish any other number
+REPO = "akmfad1/ClaudeDash"
 PRICING = {k: v for k, v in json.loads((HERE / "pricing.json").read_text("utf-8")).items() if not k.startswith("_")}
 COMMAND_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 BLOCK = timedelta(hours=5)
@@ -670,6 +673,25 @@ def _plan_limits():
     return v
 
 
+_newer = {"until": 0, "v": None}
+
+
+def version():
+    """This version and, when GitHub has a newer release, its number and page. Asked at most once a day;
+    a failure (offline, rate limit, no published release) just means nothing newer."""
+    if time.time() >= _newer["until"]:
+        _newer.update(until=time.time() + 86400, v=None)
+        req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
+                                     headers={"User-Agent": "claudedash"})
+        try:
+            tag = json.loads(urllib.request.urlopen(req, timeout=5).read())["tag_name"].removeprefix("v")
+            if tuple(map(int, tag.split("."))) > tuple(map(int, VERSION.split("."))):
+                _newer["v"] = tag
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return {"version": VERSION, "latest": _newer["v"], "url": f"https://github.com/{REPO}/releases/latest"}
+
+
 def month_shift(anchor, n):
     """anchor moved by n months; the day is clamped in shorter months."""
     y, m = divmod(anchor.year * 12 + anchor.month - 1 + n, 12)
@@ -827,6 +849,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/overview": lambda: overview(window(q)),
             "/api/projects": lambda: projects(window(q)),
             "/api/limits": limits,
+            "/api/version": version,
             "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200),
                                               q.get("sort"), q.get("dir")),
             "/api/session": lambda: session_detail(q.get("id", "")),
