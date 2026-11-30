@@ -2,6 +2,8 @@
 
 داشبورد سبک، فارسی و راست‌چین برای دیدن کارکرد Claude Code روی همین سیستم.
 
+ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا مورد تأیید آن نیست. Claude و Claude Code نشان‌های Anthropic هستند.
+
 - فایل‌های محلی `~/.claude` و `~/.claude.json` را می‌خواند. تنها ارتباط بیرونی: خواندن درصد محدودیت‌های پلن از `api.anthropic.com/api/oauth/usage` با توکن ورود Claude Code (`~/.claude/.credentials.json`)، هر ۲ دقیقه حداکثر یک بار؛ توکن به صفحه داده نمی‌شود.
 - Python 3.9+ لازم است، بدون build و بدون hook. فقط آیکون کنار ساعت (`app.py`) به `pystray` و `Pillow` نیاز دارد (`pip install pystray pillow`)؛ `server.py` و `bot.py` به تنهایی بسته‌ای نمی‌خواهند.
 - سرور فقط روی `127.0.0.1` گوش می‌دهد.

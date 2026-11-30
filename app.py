@@ -55,10 +55,10 @@ def away():
 
 
 def image(on):
-    """Orange tile with three bars; a green dot while bot reports are on."""
+    """Blue tile with three bars; a green dot while bot reports are on."""
     im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((2, 2, 62, 62), 14, fill=(217, 119, 87))
+    d.rounded_rectangle((2, 2, 62, 62), 14, fill=(42, 120, 214))
     for x, h in ((13, 18), (27, 32), (41, 24)):
         d.rectangle((x, 52 - h, x + 9, 52), fill="white")
     if on:

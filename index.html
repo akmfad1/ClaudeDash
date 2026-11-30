@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>داشبورد Claude Code</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='2' y='2' width='60' height='60' rx='14' fill='%23d97757'/><path fill='white' d='M13 34h9v18h-9zM27 20h9v32h-9zM41 28h9v24h-9z'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='2' y='2' width='60' height='60' rx='14' fill='%232a78d6'/><path fill='white' d='M13 34h9v18h-9zM27 20h9v32h-9zM41 28h9v24h-9z'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -41,7 +41,8 @@ nav h1 small{display:block;color:var(--ink-3);font-weight:400;font-size:12px}
 nav button{display:block;width:100%;text-align:start;background:none;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--ink-2)}
 nav button:hover{background:var(--surface-2)}
 nav button.on{background:var(--accent-bg);color:var(--ink);font-weight:500}
-main{padding:20px 24px 60px;min-width:0}
+main{padding:20px 24px;min-width:0;display:flex;flex-direction:column}
+footer{margin-top:auto;padding-top:32px;text-align:center}
 .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
 .bar h2{margin:0;font-size:20px;flex:1 1 auto}
 .seg{display:inline-flex;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:2px}
@@ -142,6 +143,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
       <button class="back" id="theme" title="تغییر پوسته">◐</button>
     </div>
     <div id="view"></div>
+    <footer class="muted small">ابزار مستقل؛ وابسته به Anthropic نیست</footer>
   </main>
 </div>
 <div id="tip"></div>
