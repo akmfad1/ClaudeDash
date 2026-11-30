@@ -13,7 +13,8 @@ import webbrowser
 import winreg
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+FROZEN = getattr(sys, "frozen", False)   # packaged as ClaudeDash.exe (build.bat)
+HERE = Path(sys.executable if FROZEN else __file__).resolve().parent
 if sys.stdout is None:   # pythonw has no console: log to a file instead
     sys.stdout = sys.stderr = open(HERE / "claudedash.log", "a", encoding="utf-8", buffering=1)
 
@@ -24,7 +25,10 @@ import bot                          # noqa: E402
 import server                       # noqa: E402
 
 NAME, RUN_KEY = "ClaudeDash", r"Software\Microsoft\Windows\CurrentVersion\Run"
-COMMAND = f'"{Path(sys.executable).with_name("pythonw.exe")}" "{HERE / "app.py"}"'
+COMMAND = (f'"{sys.executable}" --tray' if FROZEN
+           else f'"{Path(sys.executable).with_name("pythonw.exe")}" "{HERE / "app.py"}"')
+# A double-clicked exe opens the dashboard; the "start with Windows" entry (--tray) stays quiet.
+OPEN = "--open" in sys.argv or (FROZEN and "--tray" not in sys.argv)
 
 
 def startup():
@@ -88,7 +92,7 @@ def quit_app(icon):
 def main():
     srv = server.bind()
     if not srv:          # another copy is already running
-        if "--open" in sys.argv:
+        if OPEN:
             webbrowser.open(server.URL)
         return
     server.INDEX.refresh()
@@ -96,7 +100,7 @@ def main():
     has_bot = bool(bot.TOKEN)
     if has_bot:
         threading.Thread(target=bot.main, daemon=True).start()
-    if "--open" in sys.argv:
+    if OPEN:
         webbrowser.open(server.URL)
     menu = pystray.Menu(
         pystray.MenuItem("📊  باز کردن داشبورد", lambda: webbrowser.open(server.URL), default=True),

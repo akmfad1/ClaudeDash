@@ -24,7 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HERE = Path(__file__).resolve().parent
+# The folder holding index.html, pricing.json and the local files; next to ClaudeDash.exe in the packaged build.
+HERE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 PROJECTS = CLAUDE / "projects"
 CLAUDE_JSON = Path.home() / ".claude.json"

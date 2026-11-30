@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClaudeDash — راهنمای شروع</title>
+<style>
+  :root { --bg:#faf9f5; --fg:#1f1e1d; --card:#fff; --line:#e3e1d8; --accent:#c4603f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1a1918; --fg:#ecebe6; --card:#242321; --line:#3a3936; --accent:#e08a6c; } }
+  body { background:var(--bg); color:var(--fg); font:15px/1.9 "Segoe UI", Tahoma, sans-serif; max-width:760px; margin:0 auto; padding:24px 16px; }
+  h1, h2 { line-height:1.5; }
+  h2 { border-bottom:2px solid var(--accent); padding-bottom:4px; margin-top:32px; }
+  code, pre { font-family:Consolas, monospace; direction:ltr; unicode-bidi:isolate; background:var(--card); border:1px solid var(--line); border-radius:4px; }
+  code { padding:0 4px; }
+  pre { text-align:left; padding:10px 12px; overflow-x:auto; line-height:1.5; font-size:13px; }
+  .note { background:var(--card); border:1px solid var(--line); border-right:4px solid var(--accent); border-radius:6px; padding:8px 14px; }
+</style>
+</head>
+<body>
+<h1>ClaudeDash — راهنمای شروع</h1>
+<p>داشبورد کارکرد Claude Code، ربات تلگرام و آیکون کنار ساعت، همه در یک فایل <code>ClaudeDash.exe</code>.</p>
+
+<h2>۱. پیش‌نیازها</h2>
+<ul>
+  <li>ویندوز ۱۰ یا ۱۱. <b>نصب Python لازم نیست.</b></li>
+  <li>Claude Code روی همان سیستم نصب باشد و با حساب خودتان وارد شده باشید (دست‌کم یک بار اجرا شده باشد). داشبورد داده‌های همان سیستم را نشان می‌دهد.</li>
+  <li>برای افزونه: Google Chrome (یا مرورگر هم‌خانواده). برای ربات: دسترسی به تلگرام.</li>
+</ul>
+
+<h2>۲. نصب و اجرا</h2>
+<ol>
+  <li>فایل <code>ClaudeDash.zip</code> را در پوشه‌ای که اجازه نوشتن دارید باز کنید، مثلاً <code>D:\Tools\ClaudeDash</code> (نه <code>Program Files</code>). برنامه تنظیم‌ها و گزارش کار را کنار خودش می‌نویسد.</li>
+  <li><code>ClaudeDash.exe</code> را دوبار کلیک کنید. داشبورد در مرورگر به نشانی <code>http://127.0.0.1:4848</code> باز می‌شود و آیکون نارنجی کنار ساعت می‌آید. اجرای نخست چند ثانیه طول می‌کشد.</li>
+  <li>اگر ویندوز هشدار SmartScreen داد (برنامه امضای دیجیتال ندارد): <b>More info</b> و سپس <b>Run anyway</b>. اگر ضدویروس فایل را قرنطینه کرد، پوشه برنامه را استثنا کنید. این کارها را فقط برای فایلی انجام دهید که خودتان ساخته یا از منبع مطمئن گرفته‌اید. اگر در ویندوز ۱۱ <b>Smart App Control</b> روشن باشد، ممکن است برنامه بدون گزینه Run anyway مسدود شود.</li>
+</ol>
+<p>همه فایل‌های کنار <code>ClaudeDash.exe</code> را با هم نگه دارید.</p>
+
+<p><b>منوی آیکون کنار ساعت</b> (کلیک راست):</p>
+<ul>
+  <li><b>باز کردن داشبورد</b></li>
+  <li><b>گزارش در ربات</b>: وقتی از پشت سیستم می‌روید روشن کنید (فقط پس از راه‌اندازی ربات فعال است).</li>
+  <li><b>شروع با ویندوز</b>: برنامه با ورود به ویندوز بی‌صدا اجرا می‌شود. اگر بعداً پوشه را جابه‌جا کردید، این گزینه را دوباره بزنید.</li>
+  <li><b>خروج</b></li>
+</ul>
+<p>درگاه دیگر: <code>ClaudeDash.exe --port 5000</code> (در این حالت افزونه کروم کار نمی‌کند و در هوک‌های بخش ۵ هم باید 4848 را به همان درگاه تغییر دهید).</p>
+
+<h2>۳. افزونه کروم (تاریخ تمدید پلن)</h2>
+<ol>
+  <li>در کروم نشانی <code>chrome://extensions</code> را باز کنید.</li>
+  <li><b>Developer mode</b> را روشن کنید.</li>
+  <li><b>Load unpacked</b> را بزنید و پوشه <code>extension</code> کنار برنامه را انتخاب کنید. این پوشه را بعداً پاک یا جابه‌جا نکنید.</li>
+  <li>در <code>claude.ai</code> وارد حساب شوید، ClaudeDash باز باشد، و روی آیکون افزونه کلیک کنید.</li>
+</ol>
+<p><code>✓</code> یعنی تاریخ ثبت شد و <code>!</code> یعنی خطا (موشواره را روی آیکون نگه دارید تا متنش را ببینید). افزونه فقط تاریخ تمدید را می‌خواند و به داشبورد همین سیستم می‌فرستد.</p>
+
+<h2>۴. ربات تلگرام (اختیاری)</h2>
+<ol>
+  <li>در تلگرام به <code>@BotFather</code> دستور <code>/newbot</code> بدهید و توکن را بگیرید.</li>
+  <li>فایل <code>bot.example.json</code> را به <code>bot.json</code> کپی کنید و توکن را در <code>token</code> بگذارید. (پسوند فایل‌ها در ویندوز دیده شود تا نام <code>bot.json.txt</code> نشود.)</li>
+  <li>برنامه را از منوی کنار ساعت ببندید و دوباره اجرا کنید، سپس یک پیام به ربات بفرستید. ربات «شناسه گفت‌وگو» را می‌گوید.</li>
+  <li>آن عدد را در <code>chat_id</code> بگذارید و برنامه را دوباره ببندید و اجرا کنید.</li>
+</ol>
+<pre>{
+  "token": "123456:ABC...",
+  "chat_id": 123456789,
+  "model": "",
+  "away_minutes": 3
+}</pre>
+<ul>
+  <li><code>model</code> (اختیاری): مدل کارهایی که از تلگرام شروع می‌شوند، مثلاً <code>sonnet</code>.</li>
+  <li><code>away_minutes</code>: پس از این چند دقیقه بی‌کاری موس و کیبورد، «دور از سیستم» حساب می‌شوید.</li>
+  <li>اگر ربات گفت Claude Code پیدا نشد، مسیر کامل آن را اضافه کنید (در PowerShell با <code>(Get-Command claude).Source</code> پیدا می‌شود):<br>
+    <code>"claude": "C:\\Users\\NAME\\.local\\bin\\claude.exe"</code></li>
+  <li>اگر تلگرام فقط با پراکسی باز می‌شود، متغیر محیطی <code>HTTPS_PROXY</code> را در ویندوز تنظیم کنید و برنامه را از نو اجرا کنید.</li>
+</ul>
+<p>دکمه‌ها: وضعیت، نشست‌ها، پروژه‌ها، توقف، مصرف، گزارش، راهنما. دستورها: <code>/status</code>، <code>/sessions</code>، <code>/projects</code>، <code>/usage</code>، <code>/today</code>، <code>/new</code>، <code>/continue</code>، <code>/stop</code>، <code>/alerts</code>.</p>
+<p class="note"><b>امنیت:</b> هر کس به تلگرام شما دسترسی داشته باشد می‌تواند روی این سیستم کار اجرا کند؛ تأیید دومرحله‌ای تلگرام را روشن کنید. <code>bot.json</code> را به کسی ندهید. یک توکن را هم‌زمان روی دو سیستم اجرا نکنید؛ برای هر سیستم ربات جدا بسازید.</p>
+
+<h2>۵. اجازه‌ها و پیام‌های نشست‌های دیگر در ربات (اختیاری)</h2>
+<p>برای این‌که پرسش اجازه و پایان کار نشست‌های برنامه Claude و ترمینال هم به تلگرام بیاید، این دو هوک را به <code>%USERPROFILE%\.claude\settings.json</code> اضافه کنید. اگر فایل از قبل بخش <code>"hooks"</code> دارد، فقط این دو کلید را داخل همان بگذارید.</p>
+<pre>{
+  "hooks": {
+    "PermissionRequest": [{"matcher": "*", "hooks": [{"type": "command", "timeout": 960,
+      "command": "curl.exe -s --noproxy 127.0.0.1 --max-time 950 -X POST http://127.0.0.1:4848/api/hook/permission -H \"Content-Type: application/json\" --data-binary \"@-\" || true"}]}],
+    "Stop": [{"hooks": [{"type": "command", "timeout": 960,
+      "command": "curl.exe -sf --noproxy 127.0.0.1 --max-time 950 -X POST http://127.0.0.1:4848/api/hook/stop -H \"Content-Type: application/json\" --data-binary \"@-\" || true"}]}]
+  }
+}</pre>
+<p>هوک‌ها فقط وقتی کار می‌کنند که گزارش ربات روشن است و دور از سیستم هستید؛ در غیر این صورت Claude مثل همیشه می‌پرسد.</p>
+
+<h2>۶. رفع اشکال</h2>
+<ul>
+  <li>گزارش کار برنامه: <code>claudedash.log</code> کنار برنامه.</li>
+  <li>داشبورد خالی است: Claude Code هنوز روی این سیستم و با این کاربر ویندوز کاری ثبت نکرده است.</li>
+  <li>کارت محدودیت پیام خطا می‌دهد: Claude Code را یک بار باز کنید تا توکن ورود تازه شود.</li>
+  <li>در اجرای نخست خطای <code>WinError 10013</code> دیده می‌شود: ضدویروس یا فایروال هنوز ارتباط برنامه تازه را باز نکرده است. چند دقیقه بعد صفحه را تازه کنید یا برنامه را از نو اجرا کنید؛ اگر ماند، برنامه را در فایروال مجاز کنید.</li>
+  <li>برنامه باز نمی‌شود: شاید از قبل اجرا است (آیکون کنار ساعت)، یا برنامه دیگری درگاه 4848 را گرفته است.</li>
+  <li>قیمت مدل تازه: در <code>pricing.json</code> اضافه کنید.</li>
+</ul>
+<p><b>حذف:</b> «شروع با ویندوز» را خاموش کنید، «خروج» را بزنید، هوک‌ها و افزونه را بردارید و پوشه را پاک کنید.</p>
+</body>
+</html>

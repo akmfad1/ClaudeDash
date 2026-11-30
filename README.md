@@ -34,6 +34,17 @@ Developer mode ← Load unpacked ← انتخاب پوشه `extension`. با ه�
 داشبورد (پورت 4848) می‌فرستد؛ `✓` یعنی ثبت شد و `!` یعنی خطا (متنش با نگه داشتن موشواره روی آیکون). نشانی‌ای که از
 claude.ai می‌خواند مستند رسمی ندارد و ممکن است روزی عوض شود.
 
+## ساخت Exe برای سیستم دیگر
+
+```
+pip install pyinstaller pystray pillow
+build.bat
+```
+
+خروجی `dist\ClaudeDash.zip` است: `ClaudeDash.exe` (داشبورد + ربات + آیکون، بی نیاز به Python)، `index.html`، `pricing.json`،
+`bot.example.json`، پوشه `extension/` و راهنمای `START-HERE.html`. `bot.json` و `local.json` عمداً در بسته نیستند.
+در نسخه Exe، دوبار کلیک داشبورد را هم باز می‌کند و ورودی «شروع با ویندوز» با `--tray` بی‌صدا اجرا می‌شود.
+
 ## بخش‌ها
 
 | تب | محتوا |
