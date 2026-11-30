@@ -100,13 +100,21 @@ def parse_file(path):
         "session": None, "cwd": None, "title": None, "prompt": None, "branch": None,
         "entry": None, "first": None, "last": None, "turns": 0, "errors": 0,
         "sub": "subagents" in path.parts, "msgs": [], "tools": Counter(), "skills": Counter(),
-        "mcp": Counter(), "agents": Counter(),
+        "mcp": Counter(), "agents": Counter(), "apiErrors": [], "compactions": [], "costs": {},
     }
     for d in iter_json(path):
         t = d.get("type")
         if t == "custom-title":
             s["title"] = d.get("customTitle") or s["title"]
             continue
+        if t == "cost-state":   # Claude Code's own running totals, one set per process run
+            s["costs"][d.get("startTime")] = d
+            continue
+        if d.get("subtype") == "api_error":   # one record per failed attempt
+            s["apiErrors"].append((d.get("error") or {}).get("formatted") or "?")
+        elif d.get("subtype") == "compact_boundary":
+            meta = d.get("compactMetadata") or {}
+            s["compactions"].append({"t": d.get("timestamp"), **{k: meta.get(k) for k in ("trigger", "preTokens", "postTokens")}})
         ts = d.get("timestamp")
         if ts:
             s["first"] = min(s["first"] or ts, ts)
@@ -143,7 +151,9 @@ def parse_file(path):
                 w1 = cc.get("ephemeral_1h_input_tokens", 0)
                 w5 = cc.get("ephemeral_5m_input_tokens", u.get("cache_creation_input_tokens", 0) - w1)
                 s["msgs"].append((mid, ts, model, u.get("input_tokens", 0), u.get("output_tokens", 0),
-                                  w5, w1, u.get("cache_read_input_tokens", 0)))
+                                  w5, w1, u.get("cache_read_input_tokens", 0),
+                                  (u.get("output_tokens_details") or {}).get("thinking_tokens", 0),   # part of output
+                                  d.get("effort") or d.get("perTurnEffort")))
                 # advisor calls are billed apart: they appear only in usage.iterations, not in the totals above
                 for n, it in enumerate(u.get("iterations") or []):
                     if it.get("type") == "advisor_message":
@@ -151,7 +161,7 @@ def parse_file(path):
                         a1 = ac.get("ephemeral_1h_input_tokens", 0)
                         a5 = ac.get("ephemeral_5m_input_tokens", it.get("cache_creation_input_tokens", 0) - a1)
                         s["msgs"].append((f"{mid}:adv{n}", ts, norm_model(it.get("model")), it.get("input_tokens", 0),
-                                          it.get("output_tokens", 0), a5, a1, it.get("cache_read_input_tokens", 0)))
+                                          it.get("output_tokens", 0), a5, a1, it.get("cache_read_input_tokens", 0), 0, None))
     return s
 
 
@@ -212,7 +222,7 @@ class Index:
                 s[k] += f[k] if not f["sub"] else 0
             for k in ("tools", "skills", "mcp", "agents"):
                 s[k].update(f[k])
-            for mid, ts, model, i, o, w5, w1, r in f["msgs"]:
+            for mid, ts, model, i, o, w5, w1, r, th, effort in f["msgs"]:
                 if mid in seen:
                     continue
                 seen.add(mid)
@@ -225,7 +235,8 @@ class Index:
                 dt = parse_ts(ts)
                 if dt:
                     msgs.append({"t": dt, "s": sid, "m": model, "i": i, "o": o, "w": w5 + w1, "r": r,
-                                 "tok": tok, "c": c, "sub": f["sub"], "adv": ":adv" in mid})
+                                 "tok": tok, "c": c, "sub": f["sub"], "adv": ":adv" in mid,
+                                 "w1": w1, "th": th, "e": effort})
         msgs.sort(key=lambda m: m["t"])
         self.sessions, self.msgs = sessions, msgs
 
@@ -343,12 +354,23 @@ def projects(w):
     return rows
 
 
-def sessions(q, project, limit):
+FA_LETTERS = "آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی"   # plain code-point order puts پ چ ژ ک گ out of place
+FA_ORDER = str.maketrans(FA_LETTERS, "".join(chr(0xE000 + n) for n in range(len(FA_LETTERS))))
+SESSION_SORTS = {
+    "title": lambda s: (s["title"] or s["prompt"] or s["id"]).strip().lower().translate(FA_ORDER),
+    "project": lambda s: s["projectName"].lower(),
+    "last": lambda s: s["last"] or "", "turns": lambda s: s["turns"], "cost": lambda s: s["cost"],
+    "subagents": lambda s: s["subagents"],
+}
+
+
+def sessions(q, project, limit, sort="last", direction="desc"):
     q = (q or "").lower()
     rows = [s for s in INDEX.sessions.values()
             if (not project or s["project"] == project)
             and (not q or q in " ".join(filter(None, [s["title"], s["prompt"], s["projectName"], s["id"]])).lower())]
-    rows.sort(key=lambda s: s["last"] or "", reverse=True)
+    rows.sort(key=SESSION_SORTS["last"], reverse=True)   # newest first among equal values
+    rows.sort(key=SESSION_SORTS.get(sort, SESSION_SORTS["last"]), reverse=direction != "asc")   # before the limit
     return {"total": len(rows), "rows": [session_row(s) for s in rows[:limit]]}
 
 
@@ -377,6 +399,29 @@ def conversation(path, sub=False):
     return items
 
 
+def session_extra(files, rows):
+    """What only the session page shows: per-call details and what Claude Code itself logged."""
+    parsed = [INDEX.files[Path(f)][1] for f in files]
+    runs = {start: d for p in parsed for start, d in p["costs"].items()}   # last totals of each run; runs add up
+    return {
+        "cacheWrite1h": sum(m["w1"] for m in rows),
+        "thinking": sum(m["th"] for m in rows),
+        "peakContext": max((m["i"] + m["w"] + m["r"] for m in rows if not m["adv"]), default=0),
+        "effort": Counter(m["e"] for m in rows if m["e"]).most_common(),
+        "apiErrors": Counter(e for p in parsed for e in p["apiErrors"]).most_common(),
+        "compactions": [c for p in parsed for c in p["compactions"]],
+        "claude": {k: sum(d.get(k) or 0 for d in runs.values()) for k in (
+            "totalCostUSD", "totalAPIDuration", "totalAPIDurationWithoutRetries", "totalToolDuration",
+            "totalLinesAdded", "totalLinesRemoved")},
+    }
+
+
+def sub_entry(path):
+    meta = read_json(Path(path).with_suffix(".meta.json"))
+    return {"name": Path(path).stem, "items": len(conversation(path)),
+            **{k: meta.get(k) for k in ("agentType", "description", "model")}}
+
+
 def session_detail(sid):
     s = INDEX.sessions.get(sid)
     if not s:
@@ -388,7 +433,7 @@ def session_detail(sid):
         "cwd": s["cwd"], "usage": tok_sum(rows), "modelUse": by_model(rows), "tools": s["tools"].most_common(), "skills": s["skills"].most_common(),
         "mcp": s["mcp"].most_common(), "agents": s["agents"].most_common(),
         "items": conversation(main[0]) if main else [],
-        "subFiles": [{"name": Path(f).stem, "items": len(conversation(f))} for f in subs],
+        "subFiles": [sub_entry(f) for f in subs], "extra": session_extra(s["files"], rows),
     }
 
 
@@ -745,7 +790,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/overview": lambda: overview(window(q)),
             "/api/projects": lambda: projects(window(q)),
             "/api/limits": limits,
-            "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200)),
+            "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200),
+                                              q.get("sort"), q.get("dir")),
             "/api/session": lambda: session_detail(q.get("id", "")),
             "/api/config": config,
             "/api/live": lambda: live(int(q.get("minutes") or 30)),

@@ -48,6 +48,9 @@ main{padding:20px 24px 60px;min-width:0}
 .seg button{border:0;background:none;padding:4px 12px;border-radius:7px;cursor:pointer;color:var(--ink-2)}
 .seg button.on{background:var(--accent-bg);color:var(--ink);font-weight:500}
 .muted{color:var(--ink-3)} .small{font-size:12px}
+#adv{display:inline-flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:5px 10px;font-size:13px;color:var(--ink-3);cursor:help}
+#adv:empty{display:none}
+#adv.on{color:var(--ink)} #adv.on svg{color:var(--good)}
 .grid{display:grid;gap:14px}
 .g4{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 .g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
@@ -83,6 +86,8 @@ main{padding:20px 24px 60px;min-width:0}
 table{width:100%;border-collapse:collapse}
 th,td{padding:8px 10px;text-align:start;border-bottom:1px solid var(--border);vertical-align:top}
 th{color:var(--ink-3);font-weight:500;font-size:12px;white-space:nowrap}
+th button.sort{background:none;border:0;padding:0;font-weight:inherit;color:inherit;cursor:pointer}
+th button.sort:hover, th[aria-sort] button.sort{color:var(--ink)}
 tr.click{cursor:pointer} tr.click:hover td{background:var(--surface-2)}
 .tbl{overflow-x:auto}
 .ltr{direction:ltr;unicode-bidi:isolate}
@@ -131,6 +136,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
     <div class="bar">
       <h2 id="title"></h2>
       <span class="muted small" id="updated"></span>
+      <span id="adv"></span>
       <div class="seg" id="range"></div>
       <span class="custom" id="custom">از <input id="jfrom" placeholder="۱۴۰۵/۰۹/۰۱" inputmode="numeric"> تا <input id="jto" placeholder="۱۴۰۵/۰۹/۳۰" inputmode="numeric"> <button class="back" id="japply">اعمال</button></span>
       <button class="back" id="theme" title="تغییر پوسته">◐</button>
@@ -146,11 +152,11 @@ const TABS = [
 ];
 const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['c','دلخواه']];
 const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos'];
-const st = {tab:'overview', days:30, project:'', q:'', live:null};
+const st = {tab:'overview', days:30, project:'', q:'', live:null, sort:{k:'last', dir:'desc'}, psort:{k:'cost', dir:'desc'}};
 try { Object.assign(st, JSON.parse(localStorage.getItem('cd') || '{}')); } catch {}
 if (!TABS.some(t => t[0] === st.tab)) st.tab = 'overview';
 const $ = s => document.querySelector(s);
-const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir})); } catch {} };
+const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir, sort:st.sort, psort:st.psort})); } catch {} };
 const rq = () => st.days === 't' ? `from=${iso(new Date())}&to=${iso(new Date())}` : st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
 
 // ---------- Jalali dates (Intl does Gregorian -> Jalali; the reverse is a short search)
@@ -237,9 +243,15 @@ function heatmap(h){
     `<div style="${v?`background:var(--q${q(v)})`:''}" data-tip="${days[d]}، ساعت ${fa(hr)}\n${fa(v)} فراخوانی"></div>`).join(''); });
   return s + `</div><div class="legend"><span class="muted">کم</span>${[1,3,5,7].map(i=>`<span style="--c:var(--q${i})"></span>`).join('')}<span class="muted">زیاد</span></div>`;
 }
-function table(cols, rows, onClick){
+// a column is [label, cell, sortKey?]; only columns with a sortKey get a clickable header
+function table(cols, rows, onClick, sort){
   if (!rows.length) return `<div class="empty">موردی نیست</div>`;
-  return `<div class="tbl"><table><thead><tr>${cols.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>` +
+  const th = ([label, , k]) => {
+    if (!k) return `<th>${label}</th>`;
+    const on = sort.k === k;
+    return `<th ${on ? `aria-sort="${sort.dir}ending"` : ''}><button class="sort" id="sort-${k}" data-sort="${k}">${label} ${on ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</button></th>`;
+  };
+  return `<div class="tbl"><table><thead><tr>${cols.map(th).join('')}</tr></thead><tbody>` +
     rows.map((r,i) => `<tr ${onClick?`class="click" data-i="${i}"`:''}>${cols.map(c=>`<td>${c[1](r)}</td>`).join('')}</tr>`).join('') + `</tbody></table></div>`;
 }
 const tags = (list, n=5) => (list||[]).slice(0,n).map(([k,v]) => `<span class="tag ltr">${esc(k)} ${fa(v)}</span>`).join('');
@@ -304,14 +316,19 @@ V.overview = async () => {
   if (st.tab === 'overview') $('#updated').textContent = l.stale?.includes('(429)') ? `آخرین به‌روزرسانی: ${tf.format(new Date(l.at))} (${ago(l.at)})` : '';
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
   const adv = o.models.filter(m => m.advisor), advSum = k => adv.reduce((a, m) => a + m[k], 0), advModel = o.defaults.advisorModel;
-  const advisor = `<div style="margin-bottom:8px"><span class="dot" style="background:${advModel ? 'var(--good)' : 'var(--ink-3)'}"></span>
-    مشاور: <b>${advModel ? 'روشن' : 'خاموش'}</b>${advModel ? ` <span class="tag ltr">${esc(advModel)}</span>` : ''}
-    <span class="small muted">· مدل پیش‌فرض: <span class="ltr">${esc(o.defaults.model || 'حساب')}</span></span>
-    <div class="small muted">${adv.length ? `در این بازه: ${fa(advSum('calls'))} فراخوانی · ${tok(advSum('total'))} توکن · ${usd(advSum('cost'))} (${fa(r.cost ? advSum('cost') / r.cost * 100 : 0, 1)}٪ هزینه)` : 'در این بازه فراخوانی مشاور نبوده'}</div></div>`;
+  if (st.tab === 'overview') {
+    const chip = $('#adv'), state = `مشاور ${advModel ? 'روشن' : 'خاموش'}`;
+    chip.className = advModel ? 'on' : '';
+    chip.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V18h8v-3.3A7 7 0 0 0 12 2z"/></svg>${state}`;
+    chip.dataset.tip = [state + (advModel ? ` (${advModel})` : ''),
+      'مدل دومی که Claude در میانه کار از آن نظر می‌خواهد.',
+      `مدل پیش‌فرض: ${o.defaults.model || 'حساب'}`,
+      adv.length ? `در این بازه: ${fa(advSum('calls'))} فراخوانی · ${tok(advSum('total'))} توکن · ${usd(advSum('cost'))} (${fa(r.cost ? advSum('cost') / r.cost * 100 : 0, 1)}٪ هزینه)` : 'در این بازه فراخوانی مشاور نبوده'].join('\n');
+  }
   return `
   <div class="grid g2">
     <div class="grid g2s">${limitCards(l)}</div>
-    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3>${l.renewsAt ? `<div class="small muted">تمدید بعدی پلن: ${when(l.renewsAt)} (${dur(new Date(l.renewsAt) - Date.now())} دیگر)</div>` : ''}${advisor}<ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
+    <div class="card"><h3>پیشنهادها${l.plan ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3>${l.renewsAt ? `<div class="small muted">تمدید بعدی پلن: ${when(l.renewsAt)} (${dur(new Date(l.renewsAt) - Date.now())} دیگر)</div>` : ''}<ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
   </div>
   <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
@@ -350,19 +367,24 @@ V.overview = async () => {
 
 V.projects = async () => {
   const rows = await api('/api/projects?' + rq());
+  const {k, dir} = st.psort, text = k === 'name' || k === 'last';   // every project arrives, so sorting here is enough
+  rows.sort((a, b) => (dir === 'asc' ? 1 : -1) * (text ? String(a[k] || '').localeCompare(String(b[k] || ''), 'fa') : a[k] - b[k]));
   V._projects = rows;
   return `<div class="card">${table([
-    ['پروژه', p => `<div class="ltr" style="text-align:right">${esc(p.name)}</div>`],
-    ['نشست', p => fa(p.sessions)], ['هزینه', p => usd(p.cost)], ['توکن', p => tok(p.tokens)],
-    ['آخرین فعالیت', p => ago(p.last)], ['پرکاربردترین ابزارها', p => tags(p.tools, 4)], ['مهارت‌ها', p => tags(p.skills, 3)],
-  ], rows, true)}</div>`;
+    ['پروژه', p => `<div class="ltr" style="text-align:right">${esc(p.name)}</div>`, 'name'],
+    ['نشست', p => fa(p.sessions), 'sessions'], ['هزینه', p => usd(p.cost), 'cost'], ['توکن', p => tok(p.tokens), 'tokens'],
+    ['آخرین فعالیت', p => ago(p.last), 'last'], ['پرکاربردترین ابزارها', p => tags(p.tools, 4)], ['مهارت‌ها', p => tags(p.skills, 3)],
+  ], rows, true, st.psort)}</div>`;
 };
-V.projects.after = () => bindRows(V._projects, p => { st.project = p.key; go('sessions'); });
+V.projects.after = () => {
+  bindSort('psort', ['name']);
+  bindRows(V._projects, p => { st.project = p.key; go('sessions'); });
+};
 
 V.sessions = async () => {
   if (st.session) return sessionView(st.session);
   const [list, projs] = await Promise.all([
-    api(`/api/sessions?limit=300&q=${encodeURIComponent(st.q)}&project=${encodeURIComponent(st.project)}`),
+    api(`/api/sessions?limit=300&sort=${st.sort.k}&dir=${st.sort.dir}&q=${encodeURIComponent(st.q)}&project=${encodeURIComponent(st.project)}`),
     api('/api/projects?days=0')]);
   V._sessions = list.rows;
   return `<div class="bar">
@@ -370,18 +392,35 @@ V.sessions = async () => {
       <select id="proj"><option value="">همه پروژه‌ها</option>${projs.map(p => `<option value="${esc(p.key)}" ${p.key===st.project?'selected':''}>${esc(p.name)}</option>`).join('')}</select>
       <span class="muted small">${fa(list.total)} نشست</span></div>
     <div class="card">${table([
-      ['عنوان', s => `<div>${esc(short(s.title || s.prompt || s.id, 80))}</div><div class="small muted">${esc(s.entry || '')}${s.branch ? ' · ' + esc(s.branch) : ''}</div>`],
-      ['پروژه', s => `<span class="ltr small">${esc(short(s.projectName, 34))}</span>`],
-      ['آخرین فعالیت', s => ago(s.last)], ['پیام', s => fa(s.turns)], ['هزینه', s => usd(s.cost)],
-      ['مدل', s => modelTags(s.models)], ['زیرعامل', s => s.subagents ? fa(s.subagents) : ''],
-    ], list.rows, true)}</div>`;
+      ['عنوان', s => `<div>${esc(short(s.title || s.prompt || s.id, 80))}</div><div class="small muted">${esc(s.entry || '')}${s.branch ? ' · ' + esc(s.branch) : ''}</div>`, 'title'],
+      ['پروژه', s => `<span class="ltr small">${esc(short(s.projectName, 34))}</span>`, 'project'],
+      ['آخرین فعالیت', s => ago(s.last), 'last'], ['پیام', s => fa(s.turns), 'turns'], ['هزینه', s => usd(s.cost), 'cost'],
+      ['مدل', s => modelTags(s.models)], ['زیرعامل', s => s.subagents ? fa(s.subagents) : '', 'subagents'],
+    ], list.rows, true, st.sort)}</div>`;
 };
 V.sessions.after = () => {
   if (st.session) { $('#backBtn').onclick = () => { st.session = null; render(); }; return; }
   let t; $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { st.q = e.target.value; render(true); }, 300); };
   $('#proj').onchange = e => { st.project = e.target.value; render(); };
+  bindSort('sort', ['title', 'project']);
   bindRows(V._sessions, s => { st.session = s.id; render(); });
 };
+
+function workCard(x){
+  const c = x.claude, time = ms => ms < 6e4 ? fa(ms / 1000) + ' ثانیه' : dur(ms);
+  const rows = [
+    ['بزرگ‌ترین زمینه در یک فراخوانی', tok(x.peakContext) + ' توکن'],
+    ['سطح تلاش (فراخوانی)', tags(x.effort) || '—'],
+    ['تلاش ناموفق API', x.apiErrors.length ? `${fa(x.apiErrors.reduce((a, [,v]) => a + v, 0))} بار<div>${tags(x.apiErrors, 3)}</div>` : 'نبوده'],
+    ['فشرده‌سازی زمینه', x.compactions.map(k => `<div>${tok(k.preTokens)} ← ${tok(k.postTokens)} توکن <span class="small muted">${k.trigger === 'auto' ? 'خودکار' : 'دستی'} · ${when(k.t)}</span></div>`).join('') || 'نبوده'],
+    c.totalLinesAdded + c.totalLinesRemoved && ['خطوط کد', `${fa(c.totalLinesAdded)} اضافه · ${fa(c.totalLinesRemoved)} حذف`],
+    c.totalAPIDuration && ['زمان پاسخ مدل', `${time(c.totalAPIDuration)} <span class="small muted">(بدون تلاش دوباره: ${time(c.totalAPIDurationWithoutRetries)})</span>`],
+    c.totalToolDuration && ['زمان اجرای ابزارها', time(c.totalToolDuration)],
+    c.totalCostUSD && ['هزینه به حساب Claude Code', usd(c.totalCostUSD)],
+  ].filter(Boolean);
+  return `<div class="card"><h3>زمان و کار</h3><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    <div class="small muted mt">خطوط کد، زمان‌ها و هزینه Claude Code ثبت خود آن است؛ در نشست باز یا ادامه‌داده‌شده ممکن است ناقص یا خالی باشد.</div></div>`;
+}
 
 async function sessionView(id){
   const s = await api('/api/session?id=' + encodeURIComponent(id)), u = s.usage;
@@ -391,10 +430,21 @@ async function sessionView(id){
   return `<div class="bar"><button class="back" id="backBtn">→ بازگشت به فهرست</button></div>
   <div class="card"><h3>${esc(s.title || short(s.prompt, 120) || s.id)}</h3>
     <dl class="kv"><dt>پروژه</dt><dd class="ltr" style="text-align:right">${esc(s.cwd)}</dd>
-    <dt>زمان</dt><dd>${when(s.first)} تا ${when(s.last)}</dd>
+    <dt>زمان</dt><dd>${when(s.first)} تا ${when(s.last)} <span class="small muted">(فاصله اول تا آخر: ${dur(new Date(s.last) - new Date(s.first))})</span></dd>
     <dt>محیط</dt><dd>${esc(s.entry||'—')}${s.branch?' · شاخه '+esc(s.branch):''}</dd>
-    <dt>مدل‌ها</dt><dd>${s.modelUse ? s.modelUse.map(m => `<div>${modelTags([[m.model]])}${advTag(m)} <span class="small muted">${fa(m.calls)} درخواست · ${tok(m.total)} توکن</span></div>`).join('') : modelTags(s.models)}</dd><dt>شناسه</dt><dd class="ltr small" style="text-align:right">${esc(s.id)}</dd></dl></div>
+    <dt>مدل‌ها</dt><dd>${s.modelUse ? s.modelUse.map(m => `<div>${modelTags([[m.model]])}${advTag(m)} <span class="small muted">${fa(m.calls)} درخواست · ${tok(m.total)} توکن · ${usd(m.cost)}${m.known ? '' : ' ؟'}</span></div>`).join('') : modelTags(s.models)}</dd><dt>شناسه</dt><dd class="ltr small" style="text-align:right">${esc(s.id)}</dd></dl></div>
   <div class="grid g4 mt">${stat(usd(u.cost),'هزینه تخمینی')}${stat(tok(u.total),'توکن', `خروجی ${tok(u.output)} · کش ${tok(u.cacheRead)}`)}${stat(fa(s.turns),'پیام شما', `${fa(u.calls)} فراخوانی مدل`)}${stat(fa(s.errors),'خطای ابزار', s.subagents ? fa(s.subagents)+' زیرعامل' : '')}</div>
+  <div class="grid g2 mt">
+    <div class="card"><h3>ترکیب توکن‌ها</h3>
+      ${hbars([['خواندن از کش',u.cacheRead],['نوشتن در کش',u.cacheWrite],['خروجی',u.output],['ورودی',u.input]].map(([n,v]) => ({n, v, txt:tok(v), tip:`${n}\n${fa(v)} توکن`})))}
+      <div class="small muted mt">${fa(u.total ? u.cacheRead / u.total * 100 : 0, 1)}٪ توکن‌ها از کش خوانده شده‌اند.</div>
+      ${s.extra ? `<div class="small muted">نوشتن در کش: ${tok(u.cacheWrite - s.extra.cacheWrite1h)} پنج‌دقیقه‌ای · ${tok(s.extra.cacheWrite1h)} یک‌ساعته</div>
+      <div class="small muted">فکر کردن مدل: ${tok(s.extra.thinking)} توکن (${fa(u.output ? s.extra.thinking / u.output * 100 : 0, 1)}٪ خروجی)</div>` : ''}</div>
+    ${s.extra ? workCard(s.extra) : ''}
+  </div>
+  ${s.subFiles.length ? `<div class="card mt"><h3>زیرعامل‌های این نشست (${fa(s.subFiles.length)})</h3>${table([
+    ['نوع', a => `<span class="ltr">${esc(a.agentType || a.name)}</span>`], ['کار', a => `<span dir="auto">${esc(a.description || '—')}</span>`],
+    ['مدل', a => a.model ? modelTags([[a.model]]) : '—'], ['مورد', a => fa(a.items)]], s.subFiles)}</div>` : ''}
   <div class="grid g2 mt">
     <div class="card"><h3>ابزارها</h3>${hbars(s.tools.slice(0,15).map(([n,v]) => ({n, v})))}</div>
     <div class="card"><h3>مهارت‌ها، MCP و زیرعامل‌ها</h3>
@@ -535,6 +585,14 @@ V.live.after = () => {
 };
 
 // ---------- shell
+// headers of a sortable table(): the same column flips; textKeys start A→Z, numbers and dates largest first
+function bindSort(key, textKeys){
+  document.querySelectorAll('button.sort').forEach(b => b.onclick = () => {
+    const k = b.dataset.sort, was = st[key];
+    st[key] = {k, dir: was.k === k ? (was.dir === 'asc' ? 'desc' : 'asc') : textKeys.includes(k) ? 'asc' : 'desc'};
+    save(); render(true);
+  });
+}
 function bindRows(rows, fn){ document.querySelectorAll('tr.click').forEach(tr => tr.onclick = () => fn(rows[+tr.dataset.i])); }
 function go(tab){ st.tab = tab; st.session = null; save(); render(); }
 let drawn = 0;
@@ -543,6 +601,7 @@ async function render(keepFocus){
   $('#nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab));
   $('#title').textContent = TABS.find(t => t[0] === st.tab)[1];
   if (!keepFocus) $('#updated').textContent = '';
+  if (st.tab !== 'overview') $('#adv').textContent = '';
   const ranged = ['overview','projects','skills'].includes(st.tab);
   $('#range').style.visibility = ranged ? 'visible' : 'hidden';
   $('#custom').style.display = ranged && st.days === 'c' ? '' : 'none';
