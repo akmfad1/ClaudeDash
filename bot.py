@@ -54,7 +54,7 @@ keys = itertools.count(1)
 
 
 def log(s):
-    print(datetime.now().strftime("%H:%M:%S"), s, flush=True)
+    print(datetime.now().strftime("%m-%d %H:%M:%S"), s, flush=True)
 
 
 # ---------------------------------------------------------------- telegram
@@ -111,8 +111,11 @@ def dur(sec):
 
 def when(iso):
     dt, now = dash.parse_ts(iso), datetime.now().astimezone()
-    day = "" if dt.date() == now.date() else WEEKDAYS[dt.weekday()] + " "
-    return f"{day}{dt.strftime('%H:%M').translate(FA)} ({dur((dt - now).total_seconds())} دیگر)"
+    if not dt:   # a window that has not started has no reset time
+        return "—"
+    dt += timedelta(seconds=30)   # to the nearest minute: the API's 19:29:59 and 19:30:00 are one time
+    day = {0: "امروز", 1: "فردا"}.get((dt.date() - now.date()).days, WEEKDAYS[dt.weekday()])
+    return f"{day} {dt.strftime('%H:%M').translate(FA)} ({dur((dt - now).total_seconds())} دیگر)"
 
 
 def ago(iso):
@@ -385,33 +388,36 @@ def back_in_app(path, pos):
 def stop_hook(d):
     """Stop hook of any Claude Code session (POST /api/hook/stop): hand the open session the Telegram messages
     queued for it, and while the user is away wait for one, so it goes on in the app. None = stop as usual."""
-    sid = d.get("session_id")
-    if not CHAT or sid in state["own"]:
+    sid, path = d.get("session_id"), d.get("transcript_path")
+    # No transcript file: a throwaway run (`claude -p --no-session-persistence` from a script), nobody to wait for.
+    if not CHAT or sid in state["own"] or not Path(path or "").is_file():
         return None
     name = f"«{short(title(str(sid), dash.open_sessions()), 60)}» ({proj(d.get('cwd') or '')})"
-    path, was = d.get("transcript_path"), sid in relayed   # was: this turn answered a Telegram message
+    was = sid in relayed   # was: this turn answered a Telegram message
     relayed.discard(sid)
     wait = not inbox.get(sid) and away()
     reply = (d.get("last_assistant_message") or next(
-        (i["text"] for i in reversed(dash.conversation(path) if path else []) if i["k"] == "assistant"), "")
+        (i["text"] for i in reversed(dash.conversation(path)) if i["k"] == "assistant"), "")
              if was or wait else "")
     with inbox_cv:
         if was and not (wait and not inbox.get(sid)):
             send(f"✅ {name}:\n{reply or 'کار تمام شد.'}", sid)
         if wait and not inbox.get(sid):
             listening.add(sid)
-            text = ((f"✅ {name}:\n{reply[:3000] or 'کار تمام شد.'}\n\n" if was
-                     else f"⏸ {name}\n🗨 {short(reply, 600) or 'کار تمام شد.'}\n\n")
-                    + f"⏸ منتظر شماست؛ تا {dur(ASK_TIMEOUT)} به این پیام پاسخ دهید تا همان نشست در برنامه Claude ادامه دهد.")
-            mid = send(text, sid)
+            body = (f"✅ {name}:\n{reply[:3000] or 'کار تمام شد.'}" if was
+                    else f"⏸ {name}\n🗨 {short(reply, 600) or 'کار تمام شد.'}")
+            mid = send(f"{body}\n\n⏸ منتظر شماست: تا {dur(ASK_TIMEOUT)} به این پیام پاسخ دهید تا همان نشست ادامه دهد."
+                       " اگر پشت سیستم برگردید، زودتر تمام می‌شود.", sid)
             end = time.time() + ASK_TIMEOUT
-            pos = Path(path).stat().st_size if path and Path(path).exists() else None
+            pos = Path(path).stat().st_size
             while not inbox.get(sid) and away() and time.time() < end and not back_in_app(path, pos):
                 inbox_cv.wait(3)
             listening.discard(sid)
-            if mid and not inbox.get(sid):
-                tg("editMessageText", chat_id=CHAT, message_id=mid, text=text + "\n\n⏹ انتظار تمام شد (برگشتید یا زمانش"
-                   " گذشت)؛ نوبت نشست در برنامه Claude بسته شد.")
+            if mid and not inbox.get(sid):   # the waiting line is replaced, so the message does not contradict itself
+                why = ("در برنامه Claude ادامه دادید یا متوقفش کردید" if back_in_app(path, pos)
+                       else "گزارش‌ها خاموش شد" if not state["alerts"]
+                       else f"{dur(ASK_TIMEOUT)} گذشت" if time.time() >= end else "پشت سیستم برگشتید")
+                tg("editMessageText", chat_id=CHAT, message_id=mid, text=f"{body}\n\n⏹ دیگر منتظر نیست: {why}.")
             if back_in_app(path, pos):
                 return None   # leave Telegram messages queued for the end of the turn the user started there
         texts = inbox.pop(sid, [])
@@ -784,9 +790,6 @@ def handle(u):
 
 # ---------------------------------------------------------------- background checks
 
-seen_reset = {}   # kind -> (reset time of the current window, last pct)
-
-
 def finished(last):
     """Tell the user, while away, about app sessions that just went from working to idle."""
     opened = dash.open_sessions()
@@ -796,25 +799,37 @@ def finished(last):
             send(f"✅ نشست «{short(title(k, opened), 60)}» ({proj(o['cwd'])}) در برنامه Claude کارش تمام شد و منتظر شماست.", k)
 
 
-def alerts(seen):
-    for w in dash.plan_limits().get("windows", []):
-        kind, reset, pct = w["kind"], dash.parse_ts(w.get("resetsAt")), w["pct"] or 0
-        name, prev = LIMIT_NAMES.get(kind, kind), seen_reset.get(kind)
+def alerts():
+    """Report limits passing 80% / 95% and their reset. What was reported is kept in local.json, so a restart does
+    not repeat it; a message that could not be sent is not recorded and is tried again at the next check."""
+    v = dash.plan_limits()
+    if v.get("stale"):   # an old reading may belong to a window that has already reset
+        return
+    old = dash.read_json(dash.LOCAL).get("alerted", {})   # kind -> window's reset time, last pct, highest reported
+    kept = dict(old)
+    for w in v.get("windows", []):
+        kind, pct, prev = w["kind"], w["pct"] or 0, old.get(w["kind"])
+        name, reset = LIMIT_NAMES.get(kind, kind), dash.parse_ts(w.get("resetsAt"))
+        since = prev and dash.parse_ts(prev["reset"])
         # the API's reset time wobbles by a second (19:29:59 / 19:30:00): only a big jump is a new window
-        new = prev and (abs(reset - prev[0]) > timedelta(hours=1) if reset and prev[0] else reset != prev[0])
-        if new:
-            seen.difference_update({(kind, 80), (kind, 95)})
-            if prev[1] >= 80:
-                send(f"🔄 محدودیت {name} ریست شد ({fa(pct)}٪).")
-        for th in (80, 95):
-            if pct >= th and (kind, th) not in seen:
-                seen.add((kind, th))
-                send(f"⚠️ محدودیت {name} به {fa(pct)}٪ رسید · ریست {when(w['resetsAt'])}")
-        seen_reset[kind] = (reset if new or not prev else prev[0], pct)
+        new = prev and (abs(reset - since) > timedelta(hours=1) if reset and since else reset != since)
+        done = prev["done"] if prev and not new else 0
+        if new and prev["pct"] >= 80:
+            nxt = f" · ریست بعدی {when(w['resetsAt'])}" if reset else ""
+            if not send(f"🔄 محدودیت {name} ریست شد · مصرف فعلی {fa(pct)}٪{nxt}"):
+                continue
+        top = max((th for th in (80, 95) if pct >= th), default=0)   # one message however many were passed at once
+        if top > done:
+            head = f"⛔ محدودیت {name} تمام شد (۱۰۰٪)" if pct >= 100 else f"⚠️ محدودیت {name} به {fa(pct)}٪ رسید"
+            if send(f"{head} · ریست {when(w['resetsAt'])}"):
+                done = top
+        kept[kind] = {"reset": w.get("resetsAt") if new or not prev else prev["reset"], "pct": pct, "done": done}
+    if kept != old:
+        dash.save_local(alerted=kept)
 
 
 def ticker():
-    seen, last, n = set(), {}, 0
+    last, n = {}, 0
     while True:
         time.sleep(5)
         try:
@@ -832,7 +847,7 @@ def ticker():
                 finished(last)
                 if n % 12 == 0:
                     dash.INDEX.refresh()
-                    alerts(seen)
+                    alerts()
             n += 1
         except Exception as e:  # keep the bot alive
             log(f"ticker: {e}")
@@ -848,13 +863,13 @@ def main():
     dash.HOOKS["/api/hook/stop"] = stop_hook
     tg("setMyCommands", commands=[{"command": c, "description": d} for c, d in MENU])
     threading.Thread(target=ticker, daemon=True).start()
-    if CHAT:
-        send("🤖 ربات ClaudeDash روشن شد. ❓ راهنما", reply_markup=MAIN_KB)
-    else:
+    if not CHAT:
         log("chat_id در bot.json نیست (یا گروه است)؛ در گفت‌وگوی خصوصی به ربات پیام بدهید تا شناسه‌تان را بگوید.")
     log("bot running")
-    offset = 0
+    offset, greeted = 0, not CHAT
     while True:
+        # right after Windows starts the network may not be up yet: greet again until it gets through
+        greeted = greeted or send("🤖 ربات ClaudeDash روشن شد. ❓ راهنما", reply_markup=MAIN_KB) is not None
         ups = tg("getUpdates", offset=offset, timeout=50, allowed_updates=["message", "callback_query"])
         if ups is None:
             time.sleep(5)

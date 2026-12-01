@@ -613,8 +613,12 @@ def run_claude(d):
 LOCAL = HERE / "local.json"     # machine-local state (not in git): last good plan reading, bot alert switch
 
 
+_local_lock = threading.Lock()
+
+
 def save_local(**kv):
-    LOCAL.write_text(json.dumps({**read_json(LOCAL), **kv}, ensure_ascii=False), "utf-8")
+    with _local_lock:   # a read during another thread's write sees an empty file and would drop its keys
+        LOCAL.write_text(json.dumps({**read_json(LOCAL), **kv}, ensure_ascii=False), "utf-8")
 
 
 _limits = {"until": 0, "v": None, "ok": None, "fails": 0}
