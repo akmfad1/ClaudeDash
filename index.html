@@ -192,6 +192,11 @@ const dtf = new Intl.DateTimeFormat('fa-IR', {dateStyle:'medium', timeStyle:'sho
 const df = new Intl.DateTimeFormat('fa-IR', {month:'short', day:'numeric'});
 const tf = new Intl.DateTimeFormat('fa-IR', {hour:'2-digit', minute:'2-digit'});
 const when = s => s ? dtf.format(new Date(s)) : '—';
+// like when(), but today and tomorrow are named instead of dated
+function near(s){
+  const days = s ? Math.round((new Date(s).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 864e5) : -1;
+  return days === 0 || days === 1 ? `${days ? 'فردا' : 'امروز'} ساعت ${tf.format(new Date(s))}` : when(s);
+}
 function ago(s){
   if (!s) return '—';
   const m = (Date.now() - new Date(s)) / 6e4;
@@ -299,8 +304,7 @@ function limitCards(l){
   const b = l.block || {};
   const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
   if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>${local}</div>`;
-  const stale = l.stale && !l.stale.includes('(429)') ? `<div class="card"><div class="small" style="color:var(--warn)">${esc(l.stale)}؛ آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div></div>` : '';
-  return stale + l.windows.map(w => {
+  return l.windows.map(w => {
     const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
     const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
     // any lead over elapsed time is 'fast', the same condition under which tips() predicts running out
@@ -310,7 +314,7 @@ function limitCards(l){
       <div class="v">${fa(w.pct)}٪</div>
       <div class="meter" data-tip="نوار: سهمیه مصرف‌شده (${fa(w.pct)}٪)${w.resetsAt ? `\nخط: زمان سپری‌شده (${fa(at)}٪)\nنوار جلوتر از خط = خطر تمام شدن پیش از ریست` : ''}"><i class="${sev}" style="width:${Math.min(100, w.pct)}%"></i>${w.resetsAt ? `<b style="--at:${at}%"></b>` : ''}</div>
       ${w.resetsAt ? `<div class="small">${pace} · ${fa(at)}٪ زمان گذشته</div>` : ''}
-      <div class="small">ریست: ${when(w.resetsAt)}</div><div class="small muted">${dur(left)} دیگر</div>
+      <div class="small">ریست: ${near(w.resetsAt)}</div><div class="small muted">${dur(left)} دیگر</div>
       ${w.group === 'session' ? local : ''}</div>`;
   }).join('');
 }
@@ -319,7 +323,10 @@ V.overview = async () => {
   const [o, l] = await Promise.all([api('/api/overview?' + rq()), api('/api/limits').catch(e => ({error: e.message}))]);
   const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
-  if (st.tab === 'overview') $('#updated').textContent = l.stale?.includes('(429)') ? `آخرین به‌روزرسانی: ${tf.format(new Date(l.at))} (${ago(l.at)})` : '';
+  if (st.tab === 'overview') {   // a failed read keeps the last data: say so up here, the reason on hover
+    $('#updated').textContent = l.stale ? `آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}` : '';
+    $('#updated').dataset.tip = l.stale || '';
+  }
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
   const adv = o.models.filter(m => m.advisor), advSum = k => adv.reduce((a, m) => a + m[k], 0), advModel = o.defaults.advisorModel;
   if (st.tab === 'overview') {
