@@ -69,13 +69,12 @@ footer{margin-top:auto;padding-top:32px;text-align:center}
 .meter i.warn{background:var(--warn)} .meter i.crit{background:var(--crit)}
 .meter b{position:absolute;top:0;bottom:0;width:2px;background:var(--ink-2);inset-inline-start:var(--at)}
 .lim .v{font-size:30px}
-.cycle{grid-column:1/-1}
 .weeks{display:flex;gap:3px}
 .due{display:flex;gap:14px;align-items:center;margin-top:10px}
 .ring{flex:none;width:76px;height:76px;border-radius:50%;background:conic-gradient(var(--s1) var(--at),var(--surface-2) 0);display:grid;place-content:center;position:relative;text-align:center;line-height:1.3}
 .ring::before{content:"";position:absolute;inset:8px;border-radius:50%;background:var(--surface)}
 .ring>*{position:relative}
-.g2s{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.g2s{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
 .tips{list-style:none;margin:0;padding:0}
 .tips li{padding:6px 0;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:baseline}
 .tips li:last-child{border:0}
@@ -366,10 +365,8 @@ V.overview = async () => {
       adv.length ? `در این بازه: ${fa(advSum('calls'))} فراخوانی · ${tok(advSum('total'))} توکن · ${usd(advSum('cost'))} (${fa(r.cost ? advSum('cost') / r.cost * 100 : 0, 1)}٪ هزینه)` : 'در این بازه فراخوانی مشاور نبوده'].join('\n');
   }
   return `
-  <div class="grid g2">
-    <div class="grid g2s">${limitCards(l)}${planCard(l)}</div>
-    <div class="card"><h3>پیشنهادها${l.plan && !l.renewsAt ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3><ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
-  </div>
+  <div class="grid g2s">${limitCards(l)}${planCard(l)}</div>
+  <div class="card mt"><h3>پیشنهادها${l.plan && !l.renewsAt ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3><ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
   <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
     ${stat(tok(r.total), 'توکن کل', `خروجی: ${tok(r.output)}`)}
