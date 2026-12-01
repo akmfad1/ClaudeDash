@@ -734,7 +734,9 @@ def limits():
     v["block"] = blocks_now(INDEX.msgs)
     renewal = parse_ts(read_json(LOCAL).get("renewal"))   # set by hand: only claude.ai's billing page knows it
     if renewal:
-        v["renewsAt"] = next_renewal(renewal.astimezone(timezone.utc), datetime.now(timezone.utc)).isoformat()
+        anchor, now = renewal.astimezone(timezone.utc), datetime.now(timezone.utc)
+        v["periodStart"] = period_start(anchor, now).isoformat()
+        v["renewsAt"] = next_renewal(anchor, now).isoformat()
     return v
 
 
