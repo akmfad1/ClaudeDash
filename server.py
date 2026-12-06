@@ -838,16 +838,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def local_host(self):
-        """False (after a 403) unless addressed by a local name: stops DNS rebinding."""
-        if self.headers.get("Host") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+        """Addressed by a local name. Any other Host is the Telegram mini app through the tunnel (or DNS rebinding)."""
+        return self.headers.get("Host") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+
+    def remote_ok(self, path):
+        """Through the tunnel: the page itself, and read-only data for a request Telegram signed for the bot's chat."""
+        if path in ("/", "/index.html"):
             return True
-        self.send(403, {"error": "forbidden"})
-        return False
+        return path not in REMOTE_DENY and bool(REMOTE_AUTH and REMOTE_AUTH(self.headers.get("X-Telegram-Init", "")))
 
     def do_GET(self):
-        if not self.local_host():
-            return
         u = urlparse(self.path)
+        if not self.local_host() and not self.remote_ok(u.path):
+            return self.send(403, {"error": "forbidden"})
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/index.html"):
             return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
@@ -901,8 +904,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Claude Code hooks (curl from settings.json); refused for browser pages, which send Origin."""
-        if not self.local_host():
-            return
+        if not self.local_host():   # nothing is started or changed through the tunnel
+            return self.send(403, {"error": "forbidden"})
         page = {"/api/run": run_claude, "/api/settings": set_setting}.get(urlparse(self.path).path)
         if page:
             return self.page_post(page)
@@ -920,6 +923,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 HOOKS = {}   # path -> fn(hook input) -> hook output or None; bot.py registers its handlers here
+REMOTE_AUTH = None          # bot.py sets fn(Telegram initData) -> bool; without the bot the tunnel gets no data
+REMOTE_DENY = {"/api/dirs"}  # only feeds "run a command", which the mini app does not offer
 
 
 PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(os.environ.get("PORT", 4848))

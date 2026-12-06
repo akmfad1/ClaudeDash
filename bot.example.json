@@ -2,5 +2,6 @@
   "token": "توکن BotFather را این‌جا بگذارید",
   "chat_id": 0,
   "model": "",
-  "away_minutes": 3
+  "away_minutes": 3,
+  "tunnel": {"domain": "", "name": "claudedash", "token": ""}
 }

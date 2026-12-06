@@ -9,7 +9,7 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 (تصویر با داده ساختگی است. [English summary](#english) در پایان صفحه.)
 
 - فقط ویندوز. داده‌ها را از فایل‌های محلی `~/.claude` و `~/.claude.json` می‌خواند.
-- سرور فقط روی `127.0.0.1` گوش می‌دهد.
+- سرور فقط روی `127.0.0.1` گوش می‌دهد. داشبورد در تلگرام (اختیاری، خاموش به‌طور پیش‌فرض) با تونل frp از راه سرور خودتان باز می‌شود؛ پایین‌تر.
 
 ارتباط‌های بیرونی:
 
@@ -20,6 +20,8 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 | `api.telegram.org` | فقط وقتی `bot.json` توکن دارد | گزارش‌ها، دستورها، پرسش‌های اجازه (با متن دستور یا بخشی از فایل) و پاسخ‌های Claude |
 | `claude.ai` | فقط با کلیک روی افزونه کروم | خواندن تاریخ تمدید پلن |
 | `api.github.com` | باز شدن داشبورد؛ حداکثر روزی یک بار | پرسیدن شماره آخرین نسخه ClaudeDash؛ داده‌ای از شما فرستاده نمی‌شود |
+| سرور frps خودتان | فقط وقتی `bot.json` بخش `tunnel` دارد | داده‌های فقط‌خواندنی داشبورد که مینی‌اپ تلگرام می‌خواهد |
+| `telegram.org` | فقط در مینی‌اپ تلگرام | اسکریپت مینی‌اپ تلگرام |
 
 اجراهایی که از داشبورد یا ربات شروع می‌کنید خود Claude Code هستند و مثل همیشه با Anthropic کار می‌کنند.
 
@@ -178,6 +180,28 @@ release.bat 1.2.3
 - ربات باید روی همین سیستم اجرا شود و به api.telegram.org دسترسی داشته باشد. پراکسی را با متغیرهای `HTTPS_PROXY` بدهید. هیچ درگاهی باز نمی‌شود.
 - هر کس به حساب تلگرام شما دسترسی داشته باشد، می‌تواند روی این سیستم کار اجرا کند. تأیید دومرحله‌ای تلگرام را روشن نگه دارید.
 
+### داشبورد در تلگرام (مینی‌اپ، اختیاری)
+
+`/dash` یا دکمه «داشبورد» کنار جای پیام، داشبورد را داخل تلگرام باز می‌کند؛ فقط برای دیدن (اجرا و تغییر تنظیمات ندارد) و
+تا وقتی ClaudeDash روی این سیستم روشن است. مسیر: تلگرام ← `https://<name>.<domain>` روی سرور شما ← frps ← frpc روی این
+سیستم ← `127.0.0.1:4848`. اتصال را frpc از این سیستم باز می‌کند؛ روی مودم یا ویندوز درگاهی باز نمی‌شود.
+
+لازم است:
+1. سرور با [frps](https://github.com/fatedier/frp) (`auth.token`، `vhostHTTPPort`، `subDomainHost = "<domain>"`) و یک
+   پروکسی HTTPS که `*.<domain>` را به درگاه vhost آن بدهد (گواهی wildcard)؛ رکورد DNS `*.<domain>` به سرور.
+2. `frpc.exe` (از [انتشارهای frp](https://github.com/fatedier/frp/releases)، `frp_*_windows_amd64.zip`) کنار ClaudeDash، یا
+   مسیرش در کلید `frpc`.
+3. در `bot.json`:
+   ```json
+   "tunnel": {"domain": "hub.example.com", "name": "claudedash", "token": "توکن frps"}
+   ```
+   نشانی کنترل پیش‌فرض `tun.<domain>:7000` است؛ برای نشانی دیگر کلید `"server": "host:port"`. ClaudeDash فایل
+   `frpc.toml` را می‌سازد (توکن در آن نیست) و لاگ در `frpc.log` است.
+
+امنیت: صفحه برای همه باز می‌شود ولی داده‌ای ندارد. هر درخواست داده باید `initData` امضاشده تلگرام برای همین ربات را
+داشته باشد، از همان `chat_id`، و کمتر از ۲۴ ساعت از باز شدن گذشته باشد. اجرای Claude، تغییر تنظیمات و هوک‌ها از راه تونل
+بسته‌اند. توکن frps را فقط به خودتان بدهید: کسی که آن را دارد می‌تواند زیردامنه‌ای از همان سرور بگیرد.
+
 ## محدودیت‌ها
 
 - **فقط ویندوز.** شروع با ویندوز به رجیستری (`winreg`)، تشخیص زنده بودن نشست و دوری از سیستم به توابع ویندوز، باز کردن
@@ -211,7 +235,9 @@ python -m pip install -r requirements.txt
 start.bat
 ```
 
-The dashboard is served on `http://127.0.0.1:4848` only.
+The dashboard is served on `http://127.0.0.1:4848` only. Optionally (`tunnel` in `bot.json`), `/dash` in the bot opens a
+view-only copy as a Telegram mini app through an frp tunnel to your own frps server; every data request must carry
+Telegram-signed `initData` for your bot and chat, less than a day old, and nothing can be started or changed that way.
 
 **What leaves your machine:** plan limits are read from an undocumented `api.anthropic.com` endpoint with Claude Code's
 local login token (at most every 5 minutes); the page loads a font from Google Fonts; the Telegram bot, only if you

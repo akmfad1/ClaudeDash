@@ -7,7 +7,10 @@ Only the private chat named by chat_id in bot.json is served. Runs use `claude -
 so every permission prompt of a run arrives here and is answered with Telegram buttons.
 Stdlib only; reuses the dashboard's parsing from server.py.
 """
+import atexit
 import ctypes
+import hashlib
+import hmac
 import itertools
 import json
 import os
@@ -21,6 +24,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import server as dash
 
@@ -33,6 +37,10 @@ ASK_TIMEOUT = 15 * 60     # unanswered permission prompts are denied after this 
 AWAY_AFTER = float(CFG.get("away_minutes", 3)) * 60   # hooks use Telegram only after this long without keyboard/mouse
 DENY = {"behavior": "deny", "message": "The user denied this from Telegram."}
 NO_CLAUDE = 'Claude Code پیدا نشد؛ مسیر کامل آن را در کلید "claude" فایل bot.json بنویسید.'
+# Dashboard as a Telegram mini app: frpc (next to this file) tunnels it to https://<name>.<domain>/ on an frps server
+TUNNEL = CFG.get("tunnel") or {}
+DASH_URL = f"https://{TUNNEL['name']}.{TUNNEL['domain']}/" if TUNNEL.get("name") and TUNNEL.get("domain") else None
+INIT_MAX_AGE = 24 * 3600   # a mini app left open longer has to be opened again from the bot
 
 FA = str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫")
 WEEKDAYS = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه"]
@@ -86,6 +94,46 @@ def send(text, session=None, **kw):
 def kb(rows):
     """Inline buttons from rows of (text, callback_data); {} when there are none."""
     return {"reply_markup": {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in r] for r in rows]}} if rows else {}
+
+
+# ---------------------------------------------------------------- mini app
+
+def mini_app_ok(init):
+    """initData that Telegram signed for this bot, opened from the bot's own chat in the last day
+    (core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)."""
+    fields = dict(parse_qsl(init, keep_blank_values=True))
+    got = fields.pop("hash", "")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    if not (got and hmac.compare_digest(hmac.new(secret, check.encode(), hashlib.sha256).hexdigest(), got)):
+        return False
+    try:
+        user, age = json.loads(fields.get("user") or "{}"), time.time() - int(fields.get("auth_date") or 0)
+    except ValueError:
+        return False
+    return bool(CHAT) and user.get("id") == CHAT and age < INIT_MAX_AGE
+
+
+def start_tunnel():
+    """Run frpc so the mini app reaches this dashboard; frpc reconnects by itself and stops with ClaudeDash."""
+    exe = Path(TUNNEL.get("frpc") or dash.HERE / "frpc.exe")
+    if not (DASH_URL and TUNNEL.get("token")):
+        return
+    if not exe.exists():
+        return log(f"tunnel: {exe} پیدا نشد؛ داشبورد در تلگرام باز نمی‌شود")
+    host, _, port = (TUNNEL.get("server") or f"tun.{TUNNEL['domain']}:7000").rpartition(":")
+    conf = dash.HERE / "frpc.toml"
+    conf.write_text("\n".join([
+        f"serverAddr = {json.dumps(host)}", f"serverPort = {int(port)}", "loginFailExit = false",
+        'auth.token = "{{ .Envs.FRP_TOKEN }}"',   # the token stays in bot.json only
+        f"log.to = {json.dumps((dash.HERE / 'frpc.log').as_posix())}", "log.maxDays = 3", "",
+        "[[proxies]]", f"name = {json.dumps(TUNNEL['name'])}", 'type = "http"', 'localIP = "127.0.0.1"',
+        f"localPort = {dash.PORT}", f"subdomain = {json.dumps(TUNNEL['name'])}", ""]), "utf-8")
+    proc = subprocess.Popen([str(exe), "-c", str(conf)], env=dict(os.environ, FRP_TOKEN=TUNNEL["token"]),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    atexit.register(proc.terminate)
+    log(f"tunnel: {DASH_URL}")
 
 
 # ---------------------------------------------------------------- format
@@ -452,7 +500,7 @@ def cmd_help(_=""):
          "• 📊 وضعیت: کار فعلی، اجازه‌های منتظر و نشست‌های فعال دیگر.\n"
          "• 🔔 گزارش: محدودیت‌ها و ریست؛ و وقتی چند دقیقه با سیستم کار نکنید، اجازه‌ها، پرسش‌ها و پایان کار نشست‌های"
          " برنامه Claude هم این‌جا می‌آید. از آیکون کنار ساعت هم روشن و خاموش می‌شود.\n\n"
-         "دستورها: /status /sessions /projects /usage /today /stop /alerts\n"
+         "دستورها: /dash /status /sessions /projects /usage /today /stop /alerts\n"
          "/new <شماره پروژه یا مسیر> <دستور> · /continue <شماره یا شناسه نشست> <پیام>", reply_markup=MAIN_KB)
 
 
@@ -720,10 +768,17 @@ def cmd_alerts(_=""):
     set_alerts(not state["alerts"])
 
 
+def cmd_dash(_=""):
+    if not DASH_URL:
+        return send('داشبورد در تلگرام تنظیم نشده؛ بخش "tunnel" در bot.json (راهنما در README).')
+    send("📊 داشبورد ClaudeDash (فقط دیدن؛ تا وقتی این سیستم روشن است)",
+         reply_markup={"inline_keyboard": [[{"text": "باز کردن داشبورد", "web_app": {"url": DASH_URL}}]]})
+
+
 COMMANDS = {"start": cmd_help, "help": cmd_help, "usage": cmd_usage, "today": cmd_today, "sessions": cmd_sessions,
             "projects": cmd_projects, "status": cmd_status, "live": cmd_status, "new": cmd_new,
-            "continue": cmd_continue, "stop": cmd_stop, "alerts": cmd_alerts}
-MENU = [("status", "وضعیت اجرا و نشست‌های فعال"), ("sessions", "نشست‌های اخیر"), ("projects", "پروژه‌ها و کار تازه"),
+            "continue": cmd_continue, "stop": cmd_stop, "alerts": cmd_alerts, "dash": cmd_dash}
+MENU = [("dash", "داشبورد در تلگرام"), ("status", "وضعیت اجرا و نشست‌های فعال"), ("sessions", "نشست‌های اخیر"), ("projects", "پروژه‌ها و کار تازه"),
         ("usage", "محدودیت‌ها و ریست"), ("today", "مصرف امروز"), ("new", "شروع کار تازه"),
         ("continue", "ادامه نشست"), ("stop", "توقف اجرا"), ("alerts", "گزارش‌ها روشن/خاموش"), ("help", "راهنما")]
 BUTTONS = {"📊 وضعیت": cmd_status, "💬 نشست‌ها": cmd_sessions, "📁 پروژه‌ها": cmd_projects,
@@ -861,7 +916,11 @@ def main():
     dash.INDEX.refresh()
     dash.HOOKS["/api/hook/permission"] = hook_request
     dash.HOOKS["/api/hook/stop"] = stop_hook
+    dash.REMOTE_AUTH = mini_app_ok
+    start_tunnel()
     tg("setMyCommands", commands=[{"command": c, "description": d} for c, d in MENU])
+    if DASH_URL and CHAT:   # the button beside the message box opens the dashboard
+        tg("setChatMenuButton", chat_id=CHAT, menu_button={"type": "web_app", "text": "داشبورد", "web_app": {"url": DASH_URL}})
     threading.Thread(target=ticker, daemon=True).start()
     if not CHAT:
         log("chat_id در bot.json نیست (یا گروه است)؛ در گفت‌وگوی خصوصی به ربات پیام بدهید تا شناسه‌تان را بگوید.")

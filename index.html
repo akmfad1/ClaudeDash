@@ -123,6 +123,8 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--page);padding:6px 10px;border-radius:8px;font-size:12px;z-index:9;display:none;max-width:280px;white-space:pre-line}
 .empty{color:var(--ink-3);padding:20px;text-align:center}
 .back{background:none;border:1px solid var(--border);border-radius:8px;padding:4px 12px;cursor:pointer}
+.remote #runCard,.remote button.run{display:none}   /* mini app: view only */
+.remote select.set{pointer-events:none;opacity:.6}
 @media (max-width:760px){
   .app{grid-template-columns:1fr}
   nav{position:static;height:auto;display:flex;overflow-x:auto;gap:4px;padding:10px 16px;border:0;border-bottom:1px solid var(--border)}
@@ -216,7 +218,19 @@ function modelColor(m){
   const i = MODEL_ORDER.findIndex(k => m.includes(k));
   return `var(--s${i < 0 ? 8 : i + 1})`;
 }
-const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json()).error || r.status); return r.json(); };
+// Any host but this PC's is the Telegram mini app through the tunnel: view only, and every data request carries the
+// launch data Telegram signed (tgWebAppData in the URL hash; kept for reloads), which the server checks.
+const LOCAL = ['127.0.0.1', 'localhost'].includes(location.hostname);
+const TG_INIT = LOCAL ? '' : new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || sessionStorage.getItem('tgInit') || '';
+if (!LOCAL) {
+  document.documentElement.classList.add('remote');
+  if (TG_INIT) sessionStorage.setItem('tgInit', TG_INIT);
+  const s = document.createElement('script');
+  s.src = 'https://telegram.org/js/telegram-web-app.js';
+  s.onload = () => { Telegram.WebApp.ready(); Telegram.WebApp.expand(); };
+  document.head.append(s);
+}
+const api = async (p) => { const r = await fetch(p, {headers: TG_INIT ? {'X-Telegram-Init': TG_INIT} : {}}); if (!r.ok) throw new Error((await r.json()).error || r.status); return r.json(); };
 
 // ---------- pieces
 const stat = (v, l, s='') => `<div class="card stat"><div class="l">${l}</div><div class="v">${v}</div>${s?`<div class="s">${s}</div>`:''}</div>`;
@@ -498,7 +512,7 @@ const runBtn = (cmd, dir='') => `<button class="back run" data-cmd="${esc(cmd)}"
 const skillCmd = s => '/' + (s.source === 'user' ? '' : s.source.split('@')[0] + ':') + s.path.split(/[\\/]/).pop() + ' ';   // invoked by folder name
 
 V.skills = async () => {
-  const [o, c, dirs] = await Promise.all([api('/api/overview?' + rq()), api('/api/config'), api('/api/dirs')]);
+  const [o, c, dirs] = await Promise.all([api('/api/overview?' + rq()), api('/api/config'), LOCAL ? api('/api/dirs') : []]);
   const used = Object.fromEntries((await api('/api/overview?days=0')).skills);
   const count = n => used[n] ?? Object.entries(used).filter(([k]) => k.split(':').pop() === n).reduce((a,[,v]) => a+v, 0);
   return `<div class="card" id="runCard"><h3>اجرای دستور</h3>
@@ -685,7 +699,9 @@ function autoRefresh(){
 }
 setInterval(autoRefresh, 60000);
 document.addEventListener('visibilitychange', autoRefresh);
-applyTheme(); paintRange(); render();
+applyTheme(); paintRange();
+if (LOCAL || TG_INIT) render();
+else $('#view').innerHTML = '<div class="card empty">این صفحه فقط از ربات تلگرام ClaudeDash (دستور /dash) باز می‌شود.</div>';
 // this version, and a link when GitHub has a newer release
 api('/api/version').then(v => $('#ver').innerHTML = ` · نسخه <bdi>${esc(v.version)}</bdi>`
   + (v.latest ? ` · <a href="${esc(v.url)}" target="_blank" rel="noopener">⬆ نسخه تازه <bdi>${esc(v.latest)}</bdi></a>` : '')).catch(() => {});

@@ -7,3 +7,6 @@ claudedash.log
 build/
 dist/
 *.spec
+frpc.exe
+frpc.toml
+frpc.log

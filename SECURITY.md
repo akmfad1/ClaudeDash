@@ -13,5 +13,7 @@ Only the latest release gets fixes.
 
 - The dashboard has no login. Do not run it on a PC shared with other Windows accounts.
 - The Telegram bot trusts whoever controls your Telegram account.
+- The optional mini app tunnel (`tunnel` in `bot.json`) makes the dashboard page reachable on your frps domain. Its data
+  needs Telegram-signed `initData` for your bot and chat; anyone holding the frps token can claim subdomains there.
 
 See the security notes in [README.md](README.md).
