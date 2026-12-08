@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>داشبورد Claude Code</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect x='2' y='2' width='60' height='60' rx='14' fill='%232a78d6'/><path fill='white' d='M13 34h9v18h-9zM27 20h9v32h-9zM41 28h9v24h-9z'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -41,6 +41,9 @@ nav h1 small{display:block;color:var(--ink-3);font-weight:400;font-size:12px}
 nav button{display:block;width:100%;text-align:start;background:none;border:0;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--ink-2)}
 nav button:hover{background:var(--surface-2)}
 nav button.on{background:var(--accent-bg);color:var(--ink);font-weight:500}
+nav button{display:flex;align-items:center;gap:10px}
+nav svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+nav .s{display:none}
 main{padding:20px 24px;min-width:0;display:flex;flex-direction:column}
 footer{margin-top:auto;padding-top:32px;text-align:center}
 .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
@@ -127,9 +130,18 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
 .remote select.set{pointer-events:none;opacity:.6}
 @media (max-width:760px){
   .app{grid-template-columns:1fr}
-  nav{position:static;height:auto;display:flex;overflow-x:auto;gap:4px;padding:10px 16px;border:0;border-bottom:1px solid var(--border)}
-  nav h1{display:none} nav button{white-space:nowrap;width:auto}
-  main{padding:16px}
+  /* bottom tab bar, like a phone app */
+  nav{position:fixed;inset:auto 0 0 0;top:auto;height:auto;z-index:5;display:flex;padding:4px 2px calc(4px + env(safe-area-inset-bottom));
+      border:0;border-top:1px solid var(--border);box-shadow:0 -2px 12px rgb(0 0 0 / .08)}
+  nav h1, nav .l{display:none}
+  nav button{flex:1 1 0;min-width:0;flex-direction:column;gap:2px;padding:6px 0 4px;border-radius:10px;text-align:center;
+             font-size:10.5px;line-height:1.3;white-space:nowrap}
+  nav button:hover{background:none}
+  nav button.on{background:none;color:var(--s1)}
+  nav button.on svg{background:var(--accent-bg);border-radius:12px}
+  nav svg{width:44px;height:26px;padding:3px 0}
+  nav .s{display:block;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  main{padding:16px 16px calc(84px + env(safe-area-inset-bottom))}
   .seg{flex-wrap:wrap} .seg button{padding:4px 10px}
   .g2{grid-template-columns:1fr}
   input[type=search],input[type=text],select{min-width:0;flex:1 1 140px}
@@ -160,6 +172,16 @@ const TABS = [
   ['overview','نمای کلی'],['analysis','آنالیز'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],
   ['skills','مهارت‌ها و MCP'],['config','پیکربندی'],['live','زنده'],
 ];
+// icon (24px stroke paths) and the short label of the bottom tab bar on narrow screens
+const TAB_UI = {
+  overview: ['M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10', 'خانه'],
+  analysis: ['M3 3v18h18M7 15l4-4 3 3 5-6', 'آنالیز'],
+  projects: ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'پروژه‌ها'],
+  sessions: ['M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z', 'نشست‌ها'],
+  skills:   ['M13 2L4 14h7l-1 8 9-12h-7z', 'مهارت‌ها'],
+  config:   ['M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4', 'تنظیمات'],
+  live:     ['M3 12h4l3-8 4 16 3-8h4', 'زنده'],
+};
 const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['p','دوره پلن'],['c','دلخواه']];
 const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos'];
 const st = {tab:'overview', days:30, project:'', q:'', live:null, sort:{k:'last', dir:'desc'}, psort:{k:'cost', dir:'desc'}};
@@ -761,8 +783,8 @@ async function render(keepFocus){
   catch (e) { if (n === drawn) $('#view').innerHTML = `<div class="card empty">خطا: ${esc(e.message)}</div>`; }
   if (focus && $('#' + focus)) { const el = $('#' + focus); el.focus(); el.setSelectionRange?.(pos, pos); }
 }
-$('#nav').insertAdjacentHTML('beforeend', TABS.map(([k,l]) => `<button data-t="${k}">${l}</button>`).join(''));
-$('#nav').onclick = e => e.target.dataset.t && go(e.target.dataset.t);
+$('#nav').insertAdjacentHTML('beforeend', TABS.map(([k,l]) => `<button data-t="${k}" title="${l}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${TAB_UI[k][0]}"/></svg><span class="l">${l}</span><span class="s">${TAB_UI[k][1]}</span></button>`).join(''));
+$('#nav').onclick = e => { const b = e.target.closest('button[data-t]'); if (b) { go(b.dataset.t); scrollTo(0, 0); } };
 $('#range').innerHTML = RANGES.map(([d,l]) => `<button data-d="${d}">${l}</button>`).join('');
 $('#range').onclick = e => {
   const d = e.target.dataset.d;
