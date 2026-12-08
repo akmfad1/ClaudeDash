@@ -860,6 +860,7 @@ def alerts():
     v = dash.plan_limits()
     if v.get("stale"):   # an old reading may belong to a window that has already reset
         return
+    dash.record_limits(v)   # feeds the Analysis tab's limit estimates even while the dashboard is closed
     old = dash.read_json(dash.LOCAL).get("alerted", {})   # kind -> window's reset time, last pct, highest reported
     kept = dict(old)
     for w in v.get("windows", []):

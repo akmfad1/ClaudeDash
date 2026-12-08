@@ -364,29 +364,96 @@ function planCard(l){
     </div></div>`;
 }
 
+// one card per analysis; add new ones to this page
+const base = p => String(p || '?').split(/[\\/]/).filter(Boolean).pop() || p;
+const median = v => { v = [...v].sort((a, b) => a - b); const h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
+const full = s => s && s.pct >= 10 ? {tok: s.tok / s.pct * 100, cost: s.cost / s.pct * 100} : null;
+const WDAYS = ['شنبه','یکشنبه','دوشنبه','سه‌شنبه','چهارشنبه','پنجشنبه','جمعه'];
+
 // local tokens per weekly-limit window and, from the percent seen with them, what a full week holds
 function weeksCard(l){
   const ws = l.weeks || [];
   if (!ws.length) return '';
-  const est = s => s && s.pct >= 10 ? {tok: s.tok / s.pct * 100, cost: s.cost / s.pct * 100} : null;
-  const fulls = ws.map(w => est(w.seen)).filter(Boolean);
-  const med = k => { const v = fulls.map(f => f[k]).sort((a, b) => a - b), h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
+  const fulls = ws.map(w => full(w.seen)).filter(Boolean), med = k => median(fulls.map(f => f[k]));
   const sum = fulls.length ? `<div class="small mt">برآورد سقف یک هفته: <b>${tok(med('tok'))}</b> توکن ≈ <b>${usd(med('cost'))}</b> به قیمت API · در ماه (۳۰ روز) حدود ${tok(med('tok') * 30 / 7)} توکن ≈ ${usd(med('cost') * 30 / 7)}${fulls.length > 1 ? ` · میانه ${fa(fulls.length)} هفته` : ''}</div>`
     : `<div class="small muted mt">برای برآورد سقف، درصد سهمیه هفتگی باید دست‌کم ۱۰٪ دیده شود؛ از این پس با هر خواندن سهمیه ثبت می‌شود.</div>`;
   return `<div class="card"><h3>مصرف هر هفته سهمیه (از ریست تا ریست)</h3><table>
     <tr><th>هفته</th><th>توکن</th><th>هزینه</th><th>درصد دیده‌شده</th><th>برآورد ۱۰۰٪</th></tr>
-    ${ws.map(w => { const e = Date.parse(w.end), f = est(w.seen), cur = e > Date.now();
+    ${ws.map(w => { const e = Date.parse(w.end), f = full(w.seen), cur = e > Date.now();
       return `<tr><td>${df.format(e - 7 * 864e5)} تا ${df.format(e)}${cur ? ' <span class="tag">جاری</span>' : ''}</td><td>${tok(w.tokens)}</td><td>${usd(w.cost)}</td>
         <td>${w.seen ? fa(w.seen.pct) + '٪' : '—'}</td><td>${f ? `${tok(f.tok)} · ${usd(f.cost)}` : '—'}</td></tr>`; }).join('')}
     </table>${sum}
     <div class="small muted">Anthropic سقف را به توکن اعلام نمی‌کند؛ برآورد = توکن این دستگاه ÷ درصد سهمیه. مصرف claude.ai و دستگاه‌های دیگر در درصد هست ولی در این لاگ‌ها نیست، پس سقف واقعی دست‌کم همین است. سقف احتمالاً بر پایه هزینه وزن‌دار است، پس ستون دلار پایدارتر از توکن است.</div></div>`;
 }
 
-// one card per analysis; add new ones to this page
+function blocksCard(a){
+  const fb = a.blocks.map(full).filter(Boolean), fw = a.weeks.map(w => full(w.seen)).filter(Boolean);
+  const per = fb.length && fw.length ? median(fw.map(f => f.cost)) / median(fb.map(f => f.cost)) : 0;
+  return `<div class="card"><h3>سقف ۵ ساعته</h3>${a.blocks.length ? `<table>
+    <tr><th>ریست</th><th>درصد</th><th>توکن</th><th>هزینه</th><th>برآورد ۱۰۰٪</th></tr>
+    ${a.blocks.map(b => { const f = full(b); return `<tr><td>${when(b.end)}</td><td>${fa(b.pct)}٪</td><td>${tok(b.tok)}</td><td>${usd(b.cost)}</td><td>${f ? `${tok(f.tok)} · ${usd(f.cost)}` : '—'}</td></tr>`; }).join('')}</table>` : '<div class="empty">هنوز خوانشی ثبت نشده؛ با هر خواندن سهمیه (داشبورد یا ربات) ثبت می‌شود.</div>'}
+    ${fb.length ? `<div class="small mt">برآورد سقف ۵ ساعته: <b>${tok(median(fb.map(f => f.tok)))}</b> توکن ≈ <b>${usd(median(fb.map(f => f.cost)))}</b>${per ? ` · سقف هفتگی حدود <b>${fa(per, 1)}</b> بار این مقدار است` : ''}</div>` : ''}</div>`;
+}
+
+function shareCard(a){
+  const s = a.share, of = c => s.pct != null ? ` · ${fa(c / (s.cost || 1) * s.pct, 1)}٪ سهمیه` : '';
+  const row = (n, label, c, col) => ({n, label, v: c, c: col, txt: usd(c), tip: `${n}\n${usd(c)} · ${fa(c / (s.cost || 1) * 100)}٪ مصرف این هفته${of(c)}`});
+  return `<div class="card"><h3>سهمیه این هفته کجا رفت${s.pct != null ? ` <span class="tag">${fa(s.pct)}٪ مصرف</span>` : ''}</h3>
+    <div class="small muted">از ریست ${when(s.since)} · ${usd(s.cost)} · سهم هر مورد به نسبت هزینه</div>
+    <h4 class="small mt">پروژه‌ها</h4>${hbars(s.projects.map(([n, c]) => ({...row(n, base(n), c), txt: usd(c) + of(c)})))}
+    <h4 class="small mt">مدل‌ها</h4>${hbars(s.models.map(([m, c]) => ({...row(m, modelName(m), c, modelColor(m)), txt: usd(c) + of(c)})))}
+    <div class="small mt">زیرعامل‌ها: ${fa(s.sub * 100)}٪ هزینه${s.pct != null ? ` (حدود ${fa(s.sub * s.pct, 1)}٪ سهمیه)` : ''}</div></div>`;
+}
+
+function valueCard(a){
+  if (!a.cycles.length) return `<div class="card"><h3>ارزش پلن</h3><div class="empty">تاریخ تمدید پلن ثبت نشده است.</div></div>`;
+  const now = Date.now();
+  return `<div class="card"><h3>ارزش پلن${a.plan ? ` <span class="tag ltr" style="text-transform:capitalize">${esc(a.plan)}</span>` : ''}</h3><table>
+    <tr><th>دوره</th><th>مصرف به قیمت API</th>${a.price ? '<th>برابر قیمت پلن</th>' : ''}</tr>
+    ${a.cycles.map(c => `<tr><td>${df.format(Date.parse(c.start))} تا ${df.format(Date.parse(c.end))}${Date.parse(c.end) > now ? ' <span class="tag">جاری</span>' : ''}</td><td>${usd(c.cost)}</td>${a.price ? `<td>${fa(c.cost / a.price, 1)}×</td>` : ''}</tr>`).join('')}
+    </table><div class="small muted mt">${a.price ? `قیمت پلن ${usd(a.price)} در ماه فرض شده؛ برای Max 20x در local.json مقدار <span class="ltr">"planPrice": 200</span> بگذارید.` : 'قیمت این پلن معلوم نیست؛ در local.json مقدار planPrice را بگذارید.'}</div></div>`;
+}
+
+function timeCard(a){
+  return `<div class="card"><h3>ساعت و روز پرمصرف (۳۰ روز اخیر، به دلار)</h3>
+    ${barChart(a.hours.map((v, h) => ({v, label: fa(h), tip: `ساعت ${fa(h)} تا ${fa(h + 1)}\n${usd(v)}`})), (v, ax) => ax ? fa(v, 0) + '$' : usd(v))}
+    <div class="mt">${hbars(a.wdays.map((v, i) => ({n: WDAYS[i], v, txt: usd(v)})))}</div></div>`;
+}
+
+function topCard(a){
+  return `<div class="card"><h3>نشست‌های پرهزینه این هفته</h3><table>
+    <tr><th>نشست</th><th>هزینه</th><th>فراخوانی</th><th>علت</th></tr>
+    ${a.top.map(t => { const why = [t.big > .5 && `زمینه بزرگ ${fa(t.big * 100)}٪`, t.sub > .3 && `زیرعامل ${fa(t.sub * 100)}٪`, t.calls > 300 && 'فراخوانی زیاد'].filter(Boolean).join('، ') || '—';
+      return `<tr><td>${esc(short(t.title, 50))}<div class="small muted">${esc(base(t.project))}</div></td><td>${usd(t.cost)}</td><td>${fa(t.calls)}</td><td class="small">${why}</td></tr>`; }).join('')}
+    </table><div class="small muted mt">زمینه بزرگ = سهم هزینه در فراخوانی‌های بالای ۱۵۰ هزار توکن؛ بین کارهای جدا /clear یا /compact.</div></div>`;
+}
+
+function cacheCard(a){
+  const avg = a.cache.length ? a.cache.reduce((s, d) => s + d.rate, 0) / a.cache.length : 0;
+  return `<div class="card"><h3>کارایی کش (۳۰ روز اخیر)</h3>
+    ${barChart(a.cache.map(d => ({v: d.rate * 100, label: df.format(isoDate(d.day)), tip: `${df.format(isoDate(d.day))}\n${fa(d.rate * 100, 1)}٪ ورودی از کش`})), (v, ax) => fa(v, ax ? 0 : 1) + '٪')}
+    <div class="small muted mt">میانگین ${fa(avg * 100, 1)}٪ توکن‌های ورودی از کش خوانده شده. روز کم‌کش یعنی نشست‌های تازه زیاد یا کش منقضی‌شده (مکث بیش از ۵ دقیقه).</div></div>`;
+}
+
+function promptCard(a){
+  return `<div class="card"><h3>هزینه هر پیام شما به تفکیک پروژه (۳۰ روز)</h3>
+    ${hbars(a.perPrompt.map(p => ({n: p.project, label: base(p.project), v: p.cost / p.turns, txt: usd(p.cost / p.turns), tip: `${p.project}\n${fa(p.turns)} پیام · ${usd(p.cost)}\n${usd(p.cost / p.turns)} برای هر پیام`})))}
+    <div class="small muted mt">فقط پروژه‌هایی با دست‌کم ۵ پیام.</div></div>`;
+}
+
+function errorsCard(a){
+  return `<div class="card"><h3>خطای ابزارها (۳۰ روز)</h3>
+    ${hbars(a.errTools.map(([n, v]) => ({n, v})))}
+    <div class="mt">${barChart(a.errDays.map(([d, v]) => ({v, label: df.format(isoDate(d)), tip: `${df.format(isoDate(d))}\n${fa(v)} خطا`})), v => fa(v, 0))}</div></div>`;
+}
+
 V.analysis = async () => {
-  const l = await api('/api/limits');
-  if (l.error && !(l.weeks || []).length) throw new Error(l.error);
-  return weeksCard(l) || '<div class="card empty">هنوز داده‌ای از سهمیه هفتگی نیست.</div>';
+  const a = await api('/api/analysis');
+  return `${weeksCard(a)}
+  <div class="grid g2 mt">${blocksCard(a)}${valueCard(a)}</div>
+  <div class="grid g2 mt">${shareCard(a)}${topCard(a)}</div>
+  <div class="grid g2 mt">${timeCard(a)}${cacheCard(a)}</div>
+  <div class="grid g2 mt">${promptCard(a)}${errorsCard(a)}</div>`;
 };
 
 V.overview = async () => {

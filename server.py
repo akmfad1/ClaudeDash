@@ -106,6 +106,7 @@ def parse_file(path):
         "entry": None, "first": None, "last": None, "turns": 0, "errors": 0,
         "sub": "subagents" in path.parts, "msgs": [], "tools": Counter(), "skills": Counter(),
         "mcp": Counter(), "agents": Counter(), "apiErrors": [], "compactions": [], "costs": {},
+        "turnTs": [], "errTs": [], "toolIds": {},   # when each prompt was typed; (time, tool) of each failed tool call
     }
     for d in iter_json(path):
         t = d.get("type")
@@ -132,10 +133,14 @@ def parse_file(path):
         if t == "user" and not d.get("isMeta"):
             text, only_results, errs = user_text(msg.get("content"))
             s["errors"] += errs
+            for c in msg.get("content") if errs else []:
+                if c.get("type") == "tool_result" and c.get("is_error"):
+                    s["errTs"].append((ts, s["toolIds"].get(c.get("tool_use_id"), "?")))
             for cmd in COMMAND_RE.findall(text):
                 s["skills"][cmd] += 1
             if text and not only_results:
                 s["turns"] += 1
+                s["turnTs"].append(ts)
                 if not s["prompt"] and not text.startswith("<"):
                     s["prompt"] = text[:200]
         elif t == "assistant":
@@ -144,6 +149,7 @@ def parse_file(path):
                     continue
                 name, inp = c.get("name", ""), c.get("input") or {}
                 s["tools"][name] += 1
+                s["toolIds"][c.get("id")] = "mcp: " + name.split("__")[1] if name.startswith("mcp__") else name
                 if name == "Skill" and inp.get("skill"):
                     s["skills"][inp["skill"]] += 1
                 elif name.startswith("mcp__"):
@@ -216,7 +222,7 @@ class Index:
                     "title": f["title"], "prompt": f["prompt"], "branch": f["branch"], "entry": f["entry"],
                     "first": f["first"], "last": f["last"], "turns": 0, "errors": 0, "subagents": 0,
                     "files": [], "tools": Counter(), "skills": Counter(), "mcp": Counter(), "agents": Counter(),
-                    "cost": 0.0, "tokens": 0, "calls": 0, "models": Counter(),
+                    "cost": 0.0, "tokens": 0, "calls": 0, "models": Counter(), "turnTs": [], "errTs": [],
                 }
             s["files"].append(str(path))
             s["subagents"] += 1 if f["sub"] else 0
@@ -225,6 +231,8 @@ class Index:
             s["last"] = max(filter(None, [s["last"], f["last"]]), default=None)
             for k in ("turns", "errors"):
                 s[k] += f[k] if not f["sub"] else 0
+            s["turnTs"] += [] if f["sub"] else f["turnTs"]
+            s["errTs"] += f["errTs"]
             for k in ("tools", "skills", "mcp", "agents"):
                 s[k].update(f[k])
             for mid, ts, model, i, o, w5, w1, r, th, effort in f["msgs"]:
@@ -717,20 +725,41 @@ def period_start(anchor, now):
     return d if d <= now else month_shift(anchor, n - 1)
 
 
-def limit_weeks(reset, pct, rows, n=8):
-    """Local tokens and cost of each of the last n weekly-limit windows, with the weekly percent last seen in
-    it. The percent is saved with the tokens counted at that moment, so tokens / pct is what a full week holds
-    (Anthropic doesn't publish it). Usage from claude.ai or other machines counts toward the percent but isn't
-    in these logs, so the estimate is a lower bound."""
+def near(snaps, b):
+    """The saved reading whose window resets within an hour of b: the API's reset time wobbles between reads."""
+    return next(((t, x) for t, x in snaps.items() if abs(parse_ts(t) - b) < timedelta(hours=1)), (None, None))
+
+
+SNAP_SPAN = {"weeks": (timedelta(weeks=1), timedelta(weeks=10)), "blocks": (BLOCK, timedelta(weeks=2))}
+
+
+def record_limits(v):
+    """Save each limit window's percent with the local tokens and cost counted at that moment, so tokens / pct
+    is what a full window holds (Anthropic doesn't publish it). Called on every plan reading, the bot's included.
+    Usage from claude.ai or other machines counts toward the percent but isn't in these logs: a lower bound."""
+    if v.get("stale"):   # an old reading may belong to a window that has already reset
+        return
+    INDEX.refresh()
+    local = read_json(LOCAL)
+    for name, kind in (("weeks", "weekly_all"), ("blocks", "session")):
+        w = next((w for w in v.get("windows", []) if w["kind"] == kind), None)
+        reset, pct = w and parse_ts(w["resetsAt"]), w and w["pct"]
+        if not reset or not pct:
+            continue
+        span, keep_for = SNAP_SPAN[name]
+        snaps = local.get(name, {})
+        key, old = near(snaps, reset)
+        if old and old["pct"] == pct:
+            continue
+        rows = [m for m in INDEX.msgs if m["t"] >= reset - span]
+        snaps = {k: x for k, x in snaps.items() if k != key and parse_ts(k) > reset - keep_for}
+        snaps[key or reset.isoformat()] = {"pct": pct, "tok": sum(m["tok"] for m in rows), "cost": sum(m["c"] for m in rows)}
+        save_local(**{name: snaps})
+
+
+def limit_weeks(reset, n=8):
+    """Local tokens and cost of each of the last n weekly-limit windows, with the weekly percent last seen in it."""
     snaps = read_json(LOCAL).get("weeks", {})
-    near = lambda b: next(((t, x) for t, x in snaps.items() if abs(parse_ts(t) - b) < timedelta(hours=1)), (None, None))
-    if reset and pct:   # the API's reset time wobbles by fractions of a second between reads
-        key, old = near(reset)
-        if not old or old["pct"] != pct:
-            keep = {k: s for k, s in snaps.items() if k != key and parse_ts(k) > reset - timedelta(weeks=n + 2)}
-            snaps = {**keep, key or reset.isoformat():
-                     {"pct": pct, "tok": sum(m["tok"] for m in rows), "cost": sum(m["c"] for m in rows)}}
-            save_local(weeks=snaps)
     anchor = reset or max(map(parse_ts, snaps), default=None)
     if not anchor:
         return []
@@ -741,7 +770,7 @@ def limit_weeks(reset, pct, rows, n=8):
         if not s["calls"] and k:
             continue
         out.append({"end": b.isoformat(), "tokens": s["total"], "cost": s["cost"], "calls": s["calls"],
-                    "seen": near(b)[1]})
+                    "seen": near(snaps, b)[1]})
     return out
 
 
@@ -764,13 +793,88 @@ def limits():
         "top": s and {"id": s["id"], "title": s["title"] or s["prompt"] or s["id"], "share": top[0][1] / tot},
     }
     v["block"] = blocks_now(INDEX.msgs)
-    v["weeks"] = limit_weeks(reset, week and week["pct"], rows)
+    record_limits(v)
+    v["weeks"] = limit_weeks(reset)
     renewal =parse_ts(read_json(LOCAL).get("renewal"))   # set by hand: only claude.ai's billing page knows it
     if renewal:
         anchor, now = renewal.astimezone(timezone.utc), datetime.now(timezone.utc)
         v["periodStart"] = period_start(anchor, now).isoformat()
         v["renewsAt"] = next_renewal(anchor, now).isoformat()
     return v
+
+
+PLAN_PRICE = {"pro": 20, "max": 100}   # USD a month; "planPrice" in local.json overrides it (Max 20x is 200)
+
+
+def analysis():
+    """Everything the Analysis tab shows: where the weekly quota went, what the limits hold, when and how the
+    work is spent. The quota-share figures split by API-price cost, the best local stand-in for how it counts."""
+    lim = limits()
+    now, local = datetime.now().astimezone(), read_json(LOCAL)
+    wins = {w["kind"]: w for w in lim.get("windows", [])}
+    week = parse_ts(lim["signals"]["since"])
+    rows = [m for m in INDEX.msgs if m["t"] >= week]
+    cost = sum(m["c"] for m in rows) or 1
+    proj, model, sess = Counter(), Counter(), defaultdict(lambda: {"cost": 0.0, "tok": 0, "calls": 0, "big": 0.0, "sub": 0.0})
+    for m in rows:
+        s = INDEX.sessions.get(m["s"]) or {}
+        proj[s.get("project", "?")] += m["c"]
+        model[m["m"]] += m["c"]
+        x = sess[m["s"]]
+        x["cost"] += m["c"]; x["tok"] += m["tok"]; x["calls"] += 1
+        x["big"] += m["c"] if m["i"] + m["w"] + m["r"] > 150_000 else 0
+        x["sub"] += m["c"] if m["sub"] else 0
+    top = []
+    for sid, x in sorted(sess.items(), key=lambda kv: -kv[1]["cost"])[:10]:
+        s = INDEX.sessions.get(sid) or {}
+        top.append({"id": sid, "title": s.get("title") or s.get("prompt") or sid, "project": s.get("projectName"),
+                    **x, "big": x["big"] / (x["cost"] or 1), "sub": x["sub"] / (x["cost"] or 1)})
+
+    month = now - timedelta(days=30)
+    recent = [m for m in INDEX.msgs if m["t"] >= month]
+    hours, wdays, days = [0.0] * 24, [0.0] * 7, defaultdict(lambda: [0, 0])
+    pcost, pturns = Counter(), Counter()
+    for m in recent:
+        hours[m["t"].hour] += m["c"]
+        wdays[(m["t"].weekday() + 2) % 7] += m["c"]   # 0 = Saturday
+        d = days[m["t"].strftime("%Y-%m-%d")]
+        d[0] += m["r"]; d[1] += m["i"] + m["w"] + m["r"]
+        pcost[(INDEX.sessions.get(m["s"]) or {}).get("project", "?")] += m["c"]
+    tools, errs, names = Counter(), defaultdict(int), {}   # projects are keyed case-blind, shown as first seen
+    for s in INDEX.sessions.values():
+        names[s["project"]] = s["projectName"]
+        pturns[s["project"]] += sum(1 for t in s["turnTs"] if (parse_ts(t) or month) > month)
+        for t, tool in s["errTs"]:
+            t = parse_ts(t)
+            if t and t > month:
+                tools[tool] += 1
+                errs[t.strftime("%Y-%m-%d")] += 1
+
+    cycles, renewal = [], parse_ts(local.get("renewal"))
+    if renewal:
+        anchor = renewal.astimezone(timezone.utc)
+        start = period_start(anchor, datetime.now(timezone.utc))
+        for k in range(6):
+            a = month_shift(start, -k)
+            b = month_shift(a, 1)
+            c = sum(m["c"] for m in INDEX.msgs if a <= m["t"] < b)
+            if c or not k:
+                cycles.append({"start": a.isoformat(), "end": b.isoformat(), "cost": c})
+
+    blocks = sorted(local.get("blocks", {}).items(), reverse=True)[:12]
+    return {
+        "weeks": lim.get("weeks", []), "plan": lim.get("plan"),
+        "price": local.get("planPrice") or PLAN_PRICE.get(lim.get("plan")), "cycles": cycles,
+        "blocks": [{"end": k, **x} for k, x in blocks],
+        "share": {"pct": (wins.get("weekly_all") or {}).get("pct"), "since": week.isoformat(), "cost": sum(m["c"] for m in rows),
+                  "projects": [(names.get(k, k), c) for k, c in proj.most_common(8)], "models": model.most_common(),
+                  "sub": sum(m["c"] for m in rows if m["sub"]) / cost},
+        "top": top, "hours": hours, "wdays": wdays,
+        "cache": [{"day": k, "rate": v[0] / v[1] if v[1] else 0} for k, v in sorted(days.items())],
+        "perPrompt": sorted(({"project": names.get(k, k), "cost": c, "turns": pturns[k]} for k, c in pcost.items() if pturns[k] >= 5),
+                            key=lambda p: -p["cost"] / p["turns"])[:12],
+        "errTools": tools.most_common(10), "errDays": sorted(errs.items()),
+    }
 
 
 # ---------------------------------------------------------------- live
@@ -887,6 +991,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/overview": lambda: overview(window(q)),
             "/api/projects": lambda: projects(window(q)),
             "/api/limits": limits,
+            "/api/analysis": analysis,
             "/api/version": version,
             "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200),
                                               q.get("sort"), q.get("dir")),
