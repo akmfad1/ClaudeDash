@@ -338,14 +338,19 @@ function limitCards(l){
   }).join('');
 }
 
-// the monthly plan cycle, one bar segment per week counted from its start (the last one is shorter)
+// the monthly plan cycle, one bar segment per usage week: weeks break at the weekly limit's reset
+// (falling back to the cycle start while that window is idle), so the first and last ones may be partial
 function planCard(l){
   if (!l.renewsAt) return '';
   const start = Date.parse(l.periodStart), end = Date.parse(l.renewsAt), now = Date.now(), day = 864e5, week = 7 * day;
-  const n = Math.ceil((end - start) / week), cur = Math.min(n, Math.floor((now - start) / week) + 1);
+  const wk = (l.windows || []).find(w => w.kind === 'weekly_all' && w.resetsAt), anchor = wk ? Date.parse(wk.resetsAt) : start;
+  const edges = [start];
+  for (let t = anchor - Math.floor((anchor - start) / week) * week; t < end; t += week) if (t > start) edges.push(t);
+  edges.push(end);
+  const n = edges.length - 1, cur = Math.max(1, edges.filter(t => t <= now).length);
   const pct = (a, b) => Math.min(100, Math.max(0, (now - a) / (b - a) * 100));
-  const bars = Array.from({length:n}, (_, i) => {
-    const a = start + i * week, b = Math.min(end, a + week);
+  const bars = edges.slice(1).map((b, i) => {
+    const a = edges[i];
     return `<div class="meter" style="flex:${(b - a) / week}" data-tip="هفته ${fa(i + 1)}: ${df.format(a)} تا ${df.format(b)}"><i style="width:${pct(a, b)}%"></i></div>`;
   }).join('');
   const left = end - now, passed = pct(start, end);
