@@ -717,6 +717,34 @@ def period_start(anchor, now):
     return d if d <= now else month_shift(anchor, n - 1)
 
 
+def limit_weeks(reset, pct, rows, n=8):
+    """Local tokens and cost of each of the last n weekly-limit windows, with the weekly percent last seen in
+    it. The percent is saved with the tokens counted at that moment, so tokens / pct is what a full week holds
+    (Anthropic doesn't publish it). Usage from claude.ai or other machines counts toward the percent but isn't
+    in these logs, so the estimate is a lower bound."""
+    snaps = read_json(LOCAL).get("weeks", {})
+    near = lambda b: next(((t, x) for t, x in snaps.items() if abs(parse_ts(t) - b) < timedelta(hours=1)), (None, None))
+    if reset and pct:   # the API's reset time wobbles by fractions of a second between reads
+        key, old = near(reset)
+        if not old or old["pct"] != pct:
+            keep = {k: s for k, s in snaps.items() if k != key and parse_ts(k) > reset - timedelta(weeks=n + 2)}
+            snaps = {**keep, key or reset.isoformat():
+                     {"pct": pct, "tok": sum(m["tok"] for m in rows), "cost": sum(m["c"] for m in rows)}}
+            save_local(weeks=snaps)
+    anchor = reset or max(map(parse_ts, snaps), default=None)
+    if not anchor:
+        return []
+    out = []
+    for k in range(n):
+        b = anchor - timedelta(weeks=k)
+        s = tok_sum(m for m in INDEX.msgs if b - timedelta(weeks=1) <= m["t"] < b)
+        if not s["calls"] and k:
+            continue
+        out.append({"end": b.isoformat(), "tokens": s["total"], "cost": s["cost"], "calls": s["calls"],
+                    "seen": near(b)[1]})
+    return out
+
+
 def limits():
     v = dict(plan_limits())
     week = next((w for w in v.get("windows", []) if w["kind"] == "weekly_all"), None)
@@ -736,7 +764,8 @@ def limits():
         "top": s and {"id": s["id"], "title": s["title"] or s["prompt"] or s["id"], "share": top[0][1] / tot},
     }
     v["block"] = blocks_now(INDEX.msgs)
-    renewal = parse_ts(read_json(LOCAL).get("renewal"))   # set by hand: only claude.ai's billing page knows it
+    v["weeks"] = limit_weeks(reset, week and week["pct"], rows)
+    renewal =parse_ts(read_json(LOCAL).get("renewal"))   # set by hand: only claude.ai's billing page knows it
     if renewal:
         anchor, now = renewal.astimezone(timezone.utc), datetime.now(timezone.utc)
         v["periodStart"] = period_start(anchor, now).isoformat()

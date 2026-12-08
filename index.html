@@ -156,7 +156,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
 <div id="tip"></div>
 <script>
 const TABS = [
-  ['overview','نمای کلی'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],
+  ['overview','نمای کلی'],['analysis','آنالیز'],['projects','پروژه‌ها'],['sessions','نشست‌ها'],
   ['skills','مهارت‌ها و MCP'],['config','پیکربندی'],['live','زنده'],
 ];
 const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['p','دوره پلن'],['c','دلخواه']];
@@ -364,9 +364,35 @@ function planCard(l){
     </div></div>`;
 }
 
+// local tokens per weekly-limit window and, from the percent seen with them, what a full week holds
+function weeksCard(l){
+  const ws = l.weeks || [];
+  if (!ws.length) return '';
+  const est = s => s && s.pct >= 10 ? {tok: s.tok / s.pct * 100, cost: s.cost / s.pct * 100} : null;
+  const fulls = ws.map(w => est(w.seen)).filter(Boolean);
+  const med = k => { const v = fulls.map(f => f[k]).sort((a, b) => a - b), h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
+  const sum = fulls.length ? `<div class="small mt">برآورد سقف یک هفته: <b>${tok(med('tok'))}</b> توکن ≈ <b>${usd(med('cost'))}</b> به قیمت API · در ماه (۳۰ روز) حدود ${tok(med('tok') * 30 / 7)} توکن ≈ ${usd(med('cost') * 30 / 7)}${fulls.length > 1 ? ` · میانه ${fa(fulls.length)} هفته` : ''}</div>`
+    : `<div class="small muted mt">برای برآورد سقف، درصد سهمیه هفتگی باید دست‌کم ۱۰٪ دیده شود؛ از این پس با هر خواندن سهمیه ثبت می‌شود.</div>`;
+  return `<div class="card"><h3>مصرف هر هفته سهمیه (از ریست تا ریست)</h3><table>
+    <tr><th>هفته</th><th>توکن</th><th>هزینه</th><th>درصد دیده‌شده</th><th>برآورد ۱۰۰٪</th></tr>
+    ${ws.map(w => { const e = Date.parse(w.end), f = est(w.seen), cur = e > Date.now();
+      return `<tr><td>${df.format(e - 7 * 864e5)} تا ${df.format(e)}${cur ? ' <span class="tag">جاری</span>' : ''}</td><td>${tok(w.tokens)}</td><td>${usd(w.cost)}</td>
+        <td>${w.seen ? fa(w.seen.pct) + '٪' : '—'}</td><td>${f ? `${tok(f.tok)} · ${usd(f.cost)}` : '—'}</td></tr>`; }).join('')}
+    </table>${sum}
+    <div class="small muted">Anthropic سقف را به توکن اعلام نمی‌کند؛ برآورد = توکن این دستگاه ÷ درصد سهمیه. مصرف claude.ai و دستگاه‌های دیگر در درصد هست ولی در این لاگ‌ها نیست، پس سقف واقعی دست‌کم همین است. سقف احتمالاً بر پایه هزینه وزن‌دار است، پس ستون دلار پایدارتر از توکن است.</div></div>`;
+}
+
+// one card per analysis; add new ones to this page
+V.analysis = async () => {
+  const l = await api('/api/limits');
+  if (l.error && !(l.weeks || []).length) throw new Error(l.error);
+  return weeksCard(l) || '<div class="card empty">هنوز داده‌ای از سهمیه هفتگی نیست.</div>';
+};
+
 V.overview = async () => {
   const [o, l] = await Promise.all([api('/api/overview?' + rq()), api('/api/limits').catch(e => ({error: e.message}))]);
   const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
+  const oneDay = st.days === 't' || st.days === 'c' && st.from && st.from === st.to;   // a daily chart of one bar says nothing
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
   if (st.tab === 'overview') {   // a failed read keeps the last data: say so up here, the reason on hover
     $('#updated').textContent = l.stale ? `آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}` : '';
@@ -392,10 +418,10 @@ V.overview = async () => {
     ${stat(fa(o.sessions), 'نشست', `${fa(o.turns)} پیام شما`)}
     ${stat(fa(o.projects), 'پروژه', o.firstDate ? 'از ' + when(o.firstDate) : '')}
   </div>
-  <div class="grid g2 mt">
+  ${oneDay ? '' : `<div class="grid g2 mt">
     <div class="card"><h3>هزینه روزانه</h3>${barChart(o.daily.map(d => ({v:d.cost, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${usd(d.cost)}\n${tok(d.tokens)} توکن`})), (v,ax) => ax ? fa(v,0) + '$' : usd(v))}</div>
     <div class="card"><h3>توکن روزانه</h3>${barChart(o.daily.map(d => ({v:d.tokens, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${tok(d.tokens)} توکن\n${usd(d.cost)}`})), axTok)}</div>
-  </div>
+  </div>`}
   <div class="grid g2 mt">
     <div class="card"><h3>نقشه فعالیت (فراخوانی مدل در هر ساعت)</h3>${heatmap(o.heat)}</div>
     <div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.slice(0, 10).map(([n,v]) => ({n, v})))}</div>
