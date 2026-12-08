@@ -121,11 +121,13 @@ def start_tunnel():
         return
     if not exe.exists():
         return log(f"tunnel: {exe} پیدا نشد؛ داشبورد در تلگرام باز نمی‌شود")
-    host, _, port = (TUNNEL.get("server") or f"tun.{TUNNEL['domain']}:7000").rpartition(":")
+    # wss on 443 through the server's HTTPS proxy: no extra port, any network; frps checks user + token per user
+    host, _, port = (TUNNEL.get("server") or f"tun.{TUNNEL['domain']}:443").rpartition(":")
     conf = dash.HERE / "frpc.toml"
     conf.write_text("\n".join([
         f"serverAddr = {json.dumps(host)}", f"serverPort = {int(port)}", "loginFailExit = false",
-        'auth.token = "{{ .Envs.FRP_TOKEN }}"',   # the token stays in bot.json only
+        'transport.protocol = "wss"', f"user = {json.dumps(TUNNEL['name'])}",
+        'metadatas.token = "{{ .Envs.FRP_TOKEN }}"',   # the token stays in bot.json only
         f"log.to = {json.dumps((dash.HERE / 'frpc.log').as_posix())}", "log.maxDays = 3", "",
         "[[proxies]]", f"name = {json.dumps(TUNNEL['name'])}", 'type = "http"', 'localIP = "127.0.0.1"',
         f"localPort = {dash.PORT}", f"subdomain = {json.dumps(TUNNEL['name'])}", ""]), "utf-8")

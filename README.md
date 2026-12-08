@@ -187,20 +187,23 @@ release.bat 1.2.3
 سیستم ← `127.0.0.1:4848`. اتصال را frpc از این سیستم باز می‌کند؛ روی مودم یا ویندوز درگاهی باز نمی‌شود.
 
 لازم است:
-1. سرور با [frps](https://github.com/fatedier/frp) (`auth.token`، `vhostHTTPPort`، `subDomainHost = "<domain>"`) و یک
-   پروکسی HTTPS که `*.<domain>` را به درگاه vhost آن بدهد (گواهی wildcard)؛ رکورد DNS `*.<domain>` به سرور.
+1. سرور با [frps](https://github.com/fatedier/frp) (`vhostHTTPPort`، `subDomainHost = "<domain>"`) و یک پروکسی HTTPS
+   که `*.<domain>` را به درگاه vhost آن بدهد (گواهی wildcard) و مسیر `/~!frp` را با websocket به `bindPort` آن (frpc با
+   `wss` روی ۴۴۳ وصل می‌شود، پس درگاه دیگری لازم نیست)؛ رکورد DNS `*.<domain>` به سرور. frpc با `user = <name>` و
+   `metadatas.token` وصل می‌شود: یک [server plugin](https://github.com/fatedier/frp/blob/dev/doc/server_plugin.md) روی
+   frps توکن هر کاربر را بسنجد و فقط زیردامنه `<name>` را به او بدهد (یا `auth.token` مشترک بدون افزونه).
 2. `frpc.exe` (از [انتشارهای frp](https://github.com/fatedier/frp/releases)، `frp_*_windows_amd64.zip`) کنار ClaudeDash، یا
    مسیرش در کلید `frpc`.
 3. در `bot.json`:
    ```json
-   "tunnel": {"domain": "hub.example.com", "name": "claudedash", "token": "توکن frps"}
+   "tunnel": {"domain": "hub.example.com", "name": "claudedash", "token": "توکن کاربر claudedash"}
    ```
-   نشانی کنترل پیش‌فرض `tun.<domain>:7000` است؛ برای نشانی دیگر کلید `"server": "host:port"`. ClaudeDash فایل
+   نشانی کنترل پیش‌فرض `tun.<domain>:443` است؛ برای نشانی دیگر کلید `"server": "host:port"`. ClaudeDash فایل
    `frpc.toml` را می‌سازد (توکن در آن نیست) و لاگ در `frpc.log` است.
 
 امنیت: صفحه برای همه باز می‌شود ولی داده‌ای ندارد. هر درخواست داده باید `initData` امضاشده تلگرام برای همین ربات را
 داشته باشد، از همان `chat_id`، و کمتر از ۲۴ ساعت از باز شدن گذشته باشد. اجرای Claude، تغییر تنظیمات و هوک‌ها از راه تونل
-بسته‌اند. توکن frps را فقط به خودتان بدهید: کسی که آن را دارد می‌تواند زیردامنه‌ای از همان سرور بگیرد.
+بسته‌اند. توکن را نگه دارید: کسی که آن را دارد می‌تواند زیردامنه شما را بگیرد.
 
 ## محدودیت‌ها
 
