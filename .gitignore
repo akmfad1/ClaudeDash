@@ -11,3 +11,5 @@ frpc.exe
 frpc.toml
 frpc.log
 HUB-ADD-USER.txt
+statusline.json
+statusline.tmp

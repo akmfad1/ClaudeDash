@@ -484,9 +484,10 @@ V.overview = async () => {
   const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
   const oneDay = st.days === 't' || st.days === 'c' && st.from && st.from === st.to;   // a daily chart of one bar says nothing
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
-  if (st.tab === 'overview') {   // a failed read keeps the last data: say so up here, the reason on hover
-    $('#updated').textContent = l.stale ? `آخرین داده ${ago(l.at)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}` : '';
-    $('#updated').dataset.tip = l.stale || '';
+  if (st.tab === 'overview') {   // where the limits came from and how old; a failed read says so, the reason on hover
+    const src = l.source === 'statusline' ? 'از Claude Code' : l.source === 'api' ? 'از سرور Anthropic' : 'آخرین داده';
+    $('#updated').textContent = l.at ? `محدودیت‌ها ${src} · ${ago(l.at)}${l.stale && l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}` : '';
+    $('#updated').dataset.tip = l.stale || (l.source === 'statusline' ? 'همان عددی که Claude Code پس از آخرین پاسخ گرفت؛ بدون درخواست به سرور' : '');
   }
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
   const adv = o.models.filter(m => m.advisor), advSum = k => adv.reduce((a, m) => a + m[k], 0), advModel = o.defaults.advisorModel;

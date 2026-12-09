@@ -629,25 +629,63 @@ def save_local(**kv):
         LOCAL.write_text(json.dumps({**read_json(LOCAL), **kv}, ensure_ascii=False), "utf-8")
 
 
-_limits = {"until": 0, "v": None, "ok": None, "fails": 0}
+_limits = {"until": 0, "v": None, "ok": None, "fails": 0, "read": 0, "seen": 0}
 _limits_lock = threading.Lock()
+SNAPSHOT = HERE / "statusline.json"   # written by statusline.py with the limits Claude Code itself last received
+IDLE_MAX = 1800   # read the server at least this often even with no local use: claude.ai and other machines count too
 
 
 def plan_limits():
-    """5-hour / weekly plan usage as the Claude app shows it. The local OAuth token is sent only to
-    api.anthropic.com (read-only, cached 5 minutes); it is never returned to the page. When a read
-    fails the last good reading is kept (with "stale", also across restarts via local.json).
-    The endpoint is rate-limited per account and Claude Code / the Claude app poll it too, so each
-    429 in a row doubles the wait (Retry-After, at least 5 minutes, at most 1 hour)."""
+    """5-hour / weekly plan usage as the Claude app shows it. First choice is what Claude Code passed its status
+    line (statusline.py) in the last 5 minutes: no request at all. Otherwise the local OAuth token is sent only to
+    api.anthropic.com (read-only); it is never returned to the page. The server is asked again only after 5
+    minutes and only if the local logs have a new message or a window has reset since the last reading (at
+    least every 30 minutes). When a read fails the last good reading is kept (with "stale", also across
+    restarts via local.json). The endpoint is rate-limited per account and Claude Code / the Claude app poll it
+    too, so each 429 in a row doubles the wait (Retry-After, at least 5 minutes, at most 1 hour)."""
     with _limits_lock:
         if _limits["ok"] is None:
             _limits["ok"] = read_json(LOCAL).get("limits")
         return _plan_limits()
 
 
+def from_statusline():
+    """The 5-hour / weekly windows from statusline.json if under 5 minutes old, as (time, windows)."""
+    j, now = read_json(SNAPSHOT), time.time()
+    if now - (j.get("at") or 0) > 300:
+        return None
+    wins = []
+    for k, kind, group in (("five_hour", "session", "session"), ("seven_day", "weekly_all", "weekly")):
+        x = (j.get("rate_limits") or {}).get(k) or {}
+        if x.get("used_percentage") is not None and (x.get("resets_at") or 0) > now:
+            wins.append({"kind": kind, "group": group, "pct": x["used_percentage"],
+                         "resetsAt": datetime.fromtimestamp(x["resets_at"]).astimezone().isoformat()})
+    return wins and (j["at"], wins)
+
+
+def last_msg():
+    INDEX.refresh()
+    return INDEX.msgs[-1]["t"].timestamp() if INDEX.msgs else 0
+
+
 def _plan_limits():
+    snap, ok = from_statusline(), _limits["ok"] or {}
+    if snap and snap[0] > _limits["read"]:   # newer than any reading: it becomes the reading
+        at, wins = snap
+        kinds = {w["kind"] for w in wins}   # the server's other windows (Opus, Sonnet) and plan are kept
+        v = {**ok, "plan": ok.get("plan") or (read_json(CREDS).get("claudeAiOauth") or {}).get("subscriptionType"),
+             "windows": wins + [w for w in ok.get("windows", []) if w["kind"] not in kinds],
+             "at": datetime.fromtimestamp(at).astimezone().isoformat(), "source": "statusline"}
+        _limits.update(until=time.time() + 300, v=v, ok=v, read=at, seen=last_msg())
+        save_local(limits=v)
+        return v
     if time.time() < _limits["until"]:
         return _limits["v"]
+    seen = last_msg()
+    if (ok and time.time() - _limits["read"] < IDLE_MAX and seen <= _limits["seen"]
+            and not any(w.get("resetsAt") and parse_ts(w["resetsAt"]).timestamp() <= time.time() for w in ok.get("windows", []))):
+        _limits.update(until=time.time() + 300, v=ok)   # nothing used since the last reading: it still holds
+        return ok
     ttl, oauth = 300, read_json(CREDS).get("claudeAiOauth") or {}
     if not oauth.get("accessToken"):
         err = "توکن ورود Claude Code پیدا نشد"
@@ -666,8 +704,8 @@ def _plan_limits():
                     wins.append({"kind": kind, "group": group, "pct": j[k].get("utilization"),
                                  "resetsAt": j[k].get("resets_at")})
             v = {"plan": oauth.get("subscriptionType"), "windows": wins, "at": datetime.now().astimezone().isoformat(),
-                 "extra": bool((j.get("extra_usage") or {}).get("is_enabled"))}
-            _limits.update(until=time.time() + ttl, v=v, ok=v, fails=0)
+                 "extra": bool((j.get("extra_usage") or {}).get("is_enabled")), "source": "api"}
+            _limits.update(until=time.time() + ttl, v=v, ok=v, fails=0, read=time.time(), seen=seen)
             save_local(limits=v)
             return v
         except urllib.error.HTTPError as e:
