@@ -285,11 +285,12 @@ function barChart(rows, fmt){
   });
   return `<div class="chart">${s}</svg></div>`;
 }
-// the Claude app's 5-hour / weekly percentages over time; a stretch with no sample for over an hour (app closed)
-// is dashed, since the value in between is unknown; a red dot marks each sample at the limit
+// the Claude app's 5-hour / weekly percentages over time. Over a stretch with no sample for over an hour (app
+// closed) the value is unknown: the 5-hour line breaks, the weekly one is dashed while it only grew and breaks
+// across a reset. Drawn at the page's real width so text and dots keep their size; a red dot is a sample at the limit
 function usageChart(rows){
   if (rows.length < 2) return `<div class="empty">داده‌ای نیست؛ اپ دسکتاپ Claude این تاریخچه را تا وقتی باز است می‌نویسد</div>`;
-  const W = 560, H = 170, P = {l:40, r:8, t:10, b:22}, t0 = rows[0][0], t1 = rows[rows.length - 1][0];
+  const W = Math.max(480, $('#view').clientWidth - 40), H = 200, P = {l:40, r:8, t:10, b:22}, t0 = rows[0][0], t1 = rows[rows.length - 1][0];
   const x = t => P.l + (t - t0) / (t1 - t0 || 1) * (W - P.l - P.r), y = v => H - P.b - v / 100 * (H - P.t - P.b);
   const short = t1 - t0 < 2 * 864e5, lab = t => short ? tf.format(new Date(t)) : df.format(new Date(t));
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
@@ -301,11 +302,17 @@ function usageChart(rows){
       if (r[k] == null) continue;
       const pt = `${x(r[0]).toFixed(1)},${y(r[k]).toFixed(1)}`;
       if (!prev) solid += `M${pt}`;
-      else if (r[0] - prev[0] > 36e5) { gap += `M${x(prev[0]).toFixed(1)},${y(prev[k]).toFixed(1)}L${pt}`; solid += `M${pt}`; }
+      else if (r[0] - prev[0] > 36e5) {
+        if (k === 2 && r[k] >= prev[k]) gap += `M${x(prev[0]).toFixed(1)},${y(prev[k]).toFixed(1)}L${pt}`;
+        solid += `M${pt}`;
+      }
       else solid += `L${pt}`;
       prev = r;
     }
     s += `<path class="ln gap" stroke="${c}" d="${gap}"/><path class="ln" stroke="${c}" d="${solid}"/>`;
+    const pts = rows.filter(r => r[k] != null);   // a sample with no neighbour within the hour would draw nothing: a dot
+    pts.forEach((r, i) => { if (!(i && r[0] - pts[i-1][0] <= 36e5) && !(i < pts.length - 1 && pts[i+1][0] - r[0] <= 36e5))
+      s += `<circle cx="${x(r[0])}" cy="${y(r[k])}" r="2.5" fill="${c}"/>`; });
     rows.filter(r => r[k] >= 100).forEach(r => s += `<circle cx="${x(r[0])}" cy="${y(100)}" r="3.5" fill="var(--crit)"/>`);
   });
   rows.forEach((r, i) => {   // hover strip around each sample
