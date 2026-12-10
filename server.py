@@ -343,6 +343,8 @@ def overview(w):
         "turns": sum(s["turns"] for s in sess), "errors": sum(s["errors"] for s in sess),
         "daily": [{"day": k, "cost": v[0], "tokens": v[1]} for k, v in sorted(daily.items())],
         "heat": heat,
+        "usage": [[x["t"], (x.get("u") or {}).get("fh"), (x.get("u") or {}).get("sd")] for x in app_samples()
+                  if in_window(datetime.fromtimestamp(x["t"] / 1000).astimezone(), w)],
         "models": by_model(rows),
         "defaults": {k: read_json(CLAUDE / "settings.json").get(k) for k in ("model", "advisorModel")},
         "tools": tools.most_common(15), "skills": skills.most_common(),
@@ -655,16 +657,21 @@ def plan_limits():
         return _plan_limits()
 
 
+def app_samples():
+    """The Claude desktop app's plan usage samples for this account, oldest first: {t (ms), u: {fh, sd}}."""
+    org = (read_json(CLAUDE_JSON).get("oauthAccount") or {}).get("organizationUuid")
+    return sorted((x for x in read_json(APP_USAGE).get("samples") or [] if x.get("t") and (not org or x.get("org") in (org, None))),
+                  key=lambda x: x["t"])
+
+
 def from_app(ok):
     """The newest 5-hour / weekly percentages the Claude desktop app sampled (about every 15 minutes while it is
     open), as (time, windows). The file has no reset times: they come from the last reading while still ahead;
     a passed weekly reset moves on by whole weeks, a passed 5-hour one is unknown until the next reading."""
-    org = (read_json(CLAUDE_JSON).get("oauthAccount") or {}).get("organizationUuid")
-    samples = [x for x in read_json(APP_USAGE).get("samples") or [] if not org or x.get("org") in (org, None)]
+    samples = app_samples()
     if not samples:
         return None
-    x = max(samples, key=lambda x: x.get("t") or 0)
-    at, u = (x.get("t") or 0) / 1000, x.get("u") or {}
+    at, u = samples[-1]["t"] / 1000, samples[-1].get("u") or {}
     old = {w["kind"]: w.get("resetsAt") for w in ok.get("windows", [])}
     wins = []
     for k, kind, group in (("fh", "session", "session"), ("sd", "weekly_all", "weekly")):

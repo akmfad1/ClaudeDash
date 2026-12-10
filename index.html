@@ -112,6 +112,8 @@ select.set{min-width:140px;padding:2px 10px}
 .chart .grid-l{stroke:var(--border);stroke-width:1}
 .chart .ax{fill:var(--ink-3);font-size:11px}
 .chart .b{fill:var(--s1)} .chart .b:hover{opacity:.8}
+.chart .ln{fill:none;stroke-width:2;stroke-linejoin:round} .chart .gap{stroke-dasharray:3 4;stroke-width:1.5;opacity:.6}
+.key{display:flex;gap:14px;font-size:12px;color:var(--ink-2)} .key i{display:inline-block;width:12px;height:3px;border-radius:2px;vertical-align:middle;margin-left:5px}
 .feed .e{display:grid;grid-template-columns:88px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)}
 .feed .e:last-child{border:0}
 .feed .k{font-size:12px;color:var(--ink-3)}
@@ -280,6 +282,35 @@ function barChart(rows, fmt){
     if (h > 0.5) s += `<path class="b" d="M${x},${H-P.b} V${top+rad} Q${x},${top} ${x+rad},${top} H${x+bw-rad} Q${x+bw},${top} ${x+bw},${top+rad} V${H-P.b} Z"/>`;
     s += `<rect x="${x-1}" y="${P.t}" width="${step}" height="${H-P.t-P.b}" fill="transparent" data-tip="${esc(r.tip)}"/>`;
     if (i % every === 0) s += `<text class="ax" x="${x + bw/2}" y="${H-6}" text-anchor="middle">${esc(r.label)}</text>`;
+  });
+  return `<div class="chart">${s}</svg></div>`;
+}
+// the Claude app's 5-hour / weekly percentages over time; a stretch with no sample for over an hour (app closed)
+// is dashed, since the value in between is unknown; a red dot marks each sample at the limit
+function usageChart(rows){
+  if (rows.length < 2) return `<div class="empty">داده‌ای نیست؛ اپ دسکتاپ Claude این تاریخچه را تا وقتی باز است می‌نویسد</div>`;
+  const W = 560, H = 170, P = {l:40, r:8, t:10, b:22}, t0 = rows[0][0], t1 = rows[rows.length - 1][0];
+  const x = t => P.l + (t - t0) / (t1 - t0 || 1) * (W - P.l - P.r), y = v => H - P.b - v / 100 * (H - P.t - P.b);
+  const short = t1 - t0 < 2 * 864e5, lab = t => short ? tf.format(new Date(t)) : df.format(new Date(t));
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  [0, 50, 100].forEach(v => s += `<line class="grid-l" x1="${P.l}" x2="${W-P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" direction="ltr" x="${P.l-6}" y="${y(v)+4}" text-anchor="end">${fa(v)}٪</text>`);
+  for (let i = 0; i <= 5; i++) { const t = t0 + (t1 - t0) * i / 5; s += `<text class="ax" x="${x(t)}" y="${H-6}" text-anchor="${i ? i < 5 ? 'middle' : 'end' : 'start'}">${lab(t)}</text>`; }
+  [[1, 'var(--s2)'], [2, 'var(--s1)']].forEach(([k, c]) => {
+    let solid = '', gap = '', prev;
+    for (const r of rows) {
+      if (r[k] == null) continue;
+      const pt = `${x(r[0]).toFixed(1)},${y(r[k]).toFixed(1)}`;
+      if (!prev) solid += `M${pt}`;
+      else if (r[0] - prev[0] > 36e5) { gap += `M${x(prev[0]).toFixed(1)},${y(prev[k]).toFixed(1)}L${pt}`; solid += `M${pt}`; }
+      else solid += `L${pt}`;
+      prev = r;
+    }
+    s += `<path class="ln gap" stroke="${c}" d="${gap}"/><path class="ln" stroke="${c}" d="${solid}"/>`;
+    rows.filter(r => r[k] >= 100).forEach(r => s += `<circle cx="${x(r[0])}" cy="${y(100)}" r="3.5" fill="var(--crit)"/>`);
+  });
+  rows.forEach((r, i) => {   // hover strip around each sample
+    const a = i ? (x(rows[i-1][0]) + x(r[0])) / 2 : P.l, b = i < rows.length - 1 ? (x(r[0]) + x(rows[i+1][0])) / 2 : W - P.r;
+    s += `<rect x="${a}" y="${P.t}" width="${Math.max(b - a, .5)}" height="${H-P.t-P.b}" fill="transparent" data-tip="${esc(when(r[0]))}\n۵ ساعته: ${r[1] == null ? '—' : fa(r[1]) + '٪'}\nهفتگی: ${r[2] == null ? '—' : fa(r[2]) + '٪'}"/>`;
   });
   return `<div class="chart">${s}</svg></div>`;
 }
@@ -511,6 +542,7 @@ V.overview = async () => {
   }
   return `
   <div class="grid g2s">${limitCards(l)}${planCard(l)}</div>
+  <div class="card mt"><h3 style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">تاریخچه درصد محدودیت‌ها <span class="key"><span><i style="background:var(--s2)"></i>۵ ساعته</span><span><i style="background:var(--s1)"></i>هفتگی</span></span></h3>${usageChart(o.usage || [])}<div class="small muted">از نمونه‌های اپ دسکتاپ Claude، حدود هر ۱۵ دقیقه وقتی باز است؛ خط‌چین یعنی نمونه‌ای نبوده</div></div>
   <div class="card mt"><h3>پیشنهادها${l.plan && !l.renewsAt ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3><ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
   <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
