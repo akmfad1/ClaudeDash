@@ -634,21 +634,47 @@ def save_local(**kv):
 _limits = {"until": 0, "v": None, "ok": None, "fails": 0, "read": 0, "seen": 0}
 _limits_lock = threading.Lock()
 SNAPSHOT = HERE / "statusline.json"   # written by statusline.py with the limits Claude Code itself last received
+APP_USAGE = Path(os.environ.get("APPDATA") or Path.home()) / "Claude" / "plan-usage-history.json"   # the Claude app's own samples
 IDLE_MAX = 1800   # read the server at least this often even with no local use: claude.ai and other machines count too
 
 
 def plan_limits():
     """5-hour / weekly plan usage as the Claude app shows it. First choice is what Claude Code passed its status
-    line (statusline.py) in the last 5 minutes: no request at all. Otherwise the local OAuth token is sent only to
+    line (statusline.py) in the last 5 minutes, or what the Claude desktop app last sampled, if newer than the
+    last reading: no request at all. Otherwise the local OAuth token is sent only to
     api.anthropic.com (read-only); it is never returned to the page. The server is asked again only after 5
     minutes and only if the local logs have a new message or a window has reset since the last reading (at
     least every 30 minutes). When a read fails the last good reading is kept (with "stale", also across
     restarts via local.json). The endpoint is rate-limited per account and Claude Code / the Claude app poll it
     too, so each 429 in a row doubles the wait (Retry-After, at least 5 minutes, at most 1 hour)."""
     with _limits_lock:
-        if _limits["ok"] is None:
+        if _limits["ok"] is None:   # after a restart: the saved reading, and its time so an older sample can't replace it
             _limits["ok"] = read_json(LOCAL).get("limits")
+            at = parse_ts((_limits["ok"] or {}).get("at"))
+            _limits["read"] = at.timestamp() if at else 0
         return _plan_limits()
+
+
+def from_app(ok):
+    """The newest 5-hour / weekly percentages the Claude desktop app sampled (about every 15 minutes while it is
+    open), as (time, windows). The file has no reset times: they come from the last reading while still ahead;
+    a passed weekly reset moves on by whole weeks, a passed 5-hour one is unknown until the next reading."""
+    org = (read_json(CLAUDE_JSON).get("oauthAccount") or {}).get("organizationUuid")
+    samples = [x for x in read_json(APP_USAGE).get("samples") or [] if not org or x.get("org") in (org, None)]
+    if not samples:
+        return None
+    x = max(samples, key=lambda x: x.get("t") or 0)
+    at, u = (x.get("t") or 0) / 1000, x.get("u") or {}
+    old = {w["kind"]: w.get("resetsAt") for w in ok.get("windows", [])}
+    wins = []
+    for k, kind, group in (("fh", "session", "session"), ("sd", "weekly_all", "weekly")):
+        if u.get(k) is None:
+            continue
+        reset = old.get(kind) and parse_ts(old[kind])
+        if reset and reset.timestamp() <= at:
+            reset = reset + timedelta(weeks=(at - reset.timestamp()) // 604800 + 1) if group == "weekly" else None
+        wins.append({"kind": kind, "group": group, "pct": u[k], "resetsAt": reset and reset.isoformat()})
+    return wins and (at, wins)
 
 
 def from_statusline():
@@ -671,13 +697,15 @@ def last_msg():
 
 
 def _plan_limits():
-    snap, ok = from_statusline(), _limits["ok"] or {}
+    ok = _limits["ok"] or {}
+    snaps = [(*x, src) for x, src in ((from_statusline(), "statusline"), (from_app(ok), "app")) if x]
+    snap = max(snaps, key=lambda x: x[0], default=None)
     if snap and snap[0] > _limits["read"]:   # newer than any reading: it becomes the reading
-        at, wins = snap
+        at, wins, src = snap
         kinds = {w["kind"] for w in wins}   # the server's other windows (Opus, Sonnet) and plan are kept
         v = {**ok, "plan": ok.get("plan") or (read_json(CREDS).get("claudeAiOauth") or {}).get("subscriptionType"),
              "windows": wins + [w for w in ok.get("windows", []) if w["kind"] not in kinds],
-             "at": datetime.fromtimestamp(at).astimezone().isoformat(), "source": "statusline"}
+             "at": datetime.fromtimestamp(at).astimezone().isoformat(), "source": src}
         _limits.update(until=time.time() + 300, v=v, ok=v, read=at, seen=last_msg())
         save_local(limits=v)
         return v
