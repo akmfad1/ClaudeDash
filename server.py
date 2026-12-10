@@ -33,6 +33,8 @@ PROJECTS = CLAUDE / "projects"
 CLAUDE_JSON = Path.home() / ".claude.json"
 CREDS = CLAUDE / ".credentials.json"
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+TOKEN_URL = "https://platform.claude.com/v1/oauth/token"   # Claude Code's own OAuth refresh endpoint and client
+CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 VERSION = "0.2.0"   # release.bat refuses to publish any other number
 REPO = "akmfad1/ClaudeDash"
 PRICING = {k: v for k, v in json.loads((HERE / "pricing.json").read_text("utf-8")).items() if not k.startswith("_")}
@@ -686,12 +688,12 @@ def _plan_limits():
             and not any(w.get("resetsAt") and parse_ts(w["resetsAt"]).timestamp() <= time.time() for w in ok.get("windows", []))):
         _limits.update(until=time.time() + 300, v=ok)   # nothing used since the last reading: it still holds
         return ok
-    ttl, oauth = 300, read_json(CREDS).get("claudeAiOauth") or {}
+    ttl, oauth, err = 300, read_json(CREDS).get("claudeAiOauth") or {}, None
     if not oauth.get("accessToken"):
         err = "توکن ورود Claude Code پیدا نشد"
-    elif oauth.get("expiresAt", 0) / 1000 < time.time():
-        err = "توکن ورود منقضی شده؛ Claude Code را یک بار باز کنید تا تازه شود"
-    else:
+    elif oauth.get("expiresAt", 0) / 1000 < time.time() + 60:
+        oauth, err = refresh_token(oauth)
+    if not err:
         req = urllib.request.Request(USAGE_URL, headers={
             "Authorization": "Bearer " + oauth["accessToken"], "anthropic-beta": "oauth-2025-04-20",
             "User-Agent": "claudedash"})
@@ -721,6 +723,39 @@ def _plan_limits():
     v = {**(_limits["ok"] or {}), ("stale" if _limits["ok"] else "error"): err, "retryAt": retry.isoformat()}
     _limits.update(until=time.time() + ttl, v=v)
     return v
+
+
+def refresh_token(oauth):
+    """Renew an expired Claude Code login the way Claude Code does, and save it back to .credentials.json (the
+    Claude desktop app keeps its own login and never refreshes this file). The refresh token is single-use, so
+    the new one is written at once, atomically, keeping every other field. Returns (oauth, error)."""
+    if not oauth.get("refreshToken"):
+        return oauth, "توکن ورود منقضی شده؛ claude را یک بار در ترمینال باز کنید تا تازه شود"
+    req = urllib.request.Request(TOKEN_URL, method="POST", headers={"Content-Type": "application/json",
+                                 "User-Agent": "claudedash"}, data=json.dumps({
+        "grant_type": "refresh_token", "refresh_token": oauth["refreshToken"], "client_id": CLIENT_ID}).encode())
+    try:
+        j = json.loads(urllib.request.urlopen(req, timeout=15).read())
+    except urllib.error.HTTPError as e:
+        return oauth, ("ورود Claude Code باطل شده؛ یک بار claude را در ترمینال باز کنید و /login بزنید"
+                       if e.code in (400, 401) else f"تازه کردن توکن ورود ممکن نشد ({e})")
+    except (OSError, ValueError) as e:
+        return oauth, f"تازه کردن توکن ورود ممکن نشد ({e})"
+    if not j.get("access_token"):
+        return oauth, "پاسخ تازه‌سازی توکن ناقص بود"
+    oauth = {**oauth, "accessToken": j["access_token"], "refreshToken": j.get("refresh_token") or oauth["refreshToken"],
+             "expiresAt": int((time.time() + int(j.get("expires_in") or 3600)) * 1000)}
+    if j.get("scope"):
+        oauth["scopes"] = j["scope"].split()
+    creds = read_json(CREDS)
+    creds["claudeAiOauth"] = oauth
+    tmp = CREDS.with_name(".credentials.json.tmp")
+    try:
+        tmp.write_text(json.dumps(creds), "utf-8")
+        os.replace(tmp, CREDS)   # Claude Code in the terminal picks the rotated token up from this file
+    except OSError:
+        pass   # this reading still works with the new token in memory
+    return oauth, None
 
 
 _newer = {"until": 0, "v": None}

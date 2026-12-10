@@ -318,7 +318,7 @@ const span = w => w.group === 'session' ? 5 * 36e5 : 7 * 864e5;
 function tips(l){
   const out = [], now = Date.now(), s = l.signals || {};
   for (const w of l.windows || []) {
-    if (w.pct == null || !w.resetsAt) continue;
+    if (w.pct == null || !w.resetsAt || Date.parse(w.resetsAt) <= now) continue;
     const reset = new Date(w.resetsAt), left = reset - now, frac = Math.max(.02, 1 - left / span(w));
     if (w.pct >= 100) { out.push(['crit', `${LIMIT_NAMES[w.kind] || esc(w.kind)} پر شده؛ ${when(reset)} (${dur(left)} دیگر) آزاد می‌شود.`]); continue; }
     if (w.group === 'session') {
@@ -346,8 +346,16 @@ function limitCards(l){
   const b = l.block || {};
   const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
   if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>${local}</div>`;
+  // an old reading (expired login, server limiting) is flagged on every card, not only on hover
+  const stale = l.stale ? `<div class="small" style="color:var(--warn)" data-tip="${esc(l.stale)}">⚠ عدد ${ago(l.at)} است${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>` : '';
   return l.windows.map(w => {
-    const reset = new Date(w.resetsAt), left = reset - Date.now(), at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
+    const reset = new Date(w.resetsAt), left = reset - Date.now();
+    // the reading is from before this window reset: the old percentage no longer holds
+    if (w.resetsAt && left <= 0) return `<div class="card stat lim"><h3>${LIMIT_NAMES[w.kind] || esc(w.kind)}</h3>
+      <div class="v">۰٪</div><div class="meter"><i style="width:0"></i></div>
+      <div class="small">ریست شد ${near(w.resetsAt)}</div><div class="small muted">منتظر عدد تازه</div>${stale}
+      ${w.group === 'session' ? local : ''}</div>`;
+    const at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
     const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
     // any lead over elapsed time is 'fast', the same condition under which tips() predicts running out
     const pace = w.pct >= 100 ? 'سهمیه پر شده' : w.pct > at ? 'مصرف تند' : at - w.pct <= 5 ? 'مصرف متعادل' : 'مصرف آرام';
@@ -356,7 +364,7 @@ function limitCards(l){
       <div class="v">${fa(w.pct)}٪</div>
       <div class="meter" data-tip="نوار: سهمیه مصرف‌شده (${fa(w.pct)}٪)${w.resetsAt ? `\nخط: زمان سپری‌شده (${fa(at)}٪)\nنوار جلوتر از خط = خطر تمام شدن پیش از ریست` : ''}"><i class="${sev}" style="width:${Math.min(100, w.pct)}%"></i>${w.resetsAt ? `<b style="--at:${at}%"></b>` : ''}</div>
       ${w.resetsAt ? `<div class="small">${pace} · ${fa(at)}٪ زمان گذشته</div>` : ''}
-      <div class="small">ریست: ${near(w.resetsAt)}</div><div class="small muted">${dur(left)} دیگر</div>
+      <div class="small">ریست: ${near(w.resetsAt)}</div><div class="small muted">${dur(left)} دیگر</div>${stale}
       ${w.group === 'session' ? local : ''}</div>`;
   }).join('');
 }
