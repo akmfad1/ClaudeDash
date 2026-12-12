@@ -51,6 +51,14 @@ footer{margin-top:auto;padding-top:32px;text-align:center}
 .seg{display:inline-flex;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:2px}
 .seg button{white-space:nowrap;border:0;background:none;padding:4px 12px;border-radius:7px;cursor:pointer;color:var(--ink-2)}
 .seg button.on{background:var(--accent-bg);color:var(--ink);font-weight:500}
+.src{margin:0 0 14px;max-width:100%}
+nav .src{display:flex} nav .src button{width:auto;flex:1 1 auto;justify-content:center;padding:4px 6px;font-size:12.5px}
+main>.src{display:none}
+.tool{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;cursor:pointer;font:inherit;text-align:start;color:inherit} .tool:hover{border-color:var(--ink-3)}
+.tool.on{border-color:var(--s1);box-shadow:0 0 0 1px var(--s1)}
+.tool h3{display:flex;justify-content:space-between;gap:8px;margin-bottom:8px}
+.tool .row{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.tool .meter{margin:4px 0 8px}
 .muted{color:var(--ink-3)} .small{font-size:12px}
 #adv{display:inline-flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:5px 10px;font-size:13px;color:var(--ink-3);cursor:help}
 #adv:empty{display:none}
@@ -135,7 +143,8 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
   /* bottom tab bar, like a phone app */
   nav{position:fixed;inset:auto 0 0 0;top:auto;height:auto;z-index:5;display:flex;padding:4px 2px calc(4px + env(safe-area-inset-bottom));
       border:0;border-top:1px solid var(--border);box-shadow:0 -2px 12px rgb(0 0 0 / .08)}
-  nav h1, nav .l{display:none}
+  nav h1, nav .l, nav .src{display:none}
+  main>.src{display:flex} main>.src button{flex:1 1 0}
   nav button{flex:1 1 0;min-width:0;flex-direction:column;gap:2px;padding:6px 0 4px;border-radius:10px;text-align:center;
              font-size:10.5px;line-height:1.3;white-space:nowrap}
   nav button:hover{background:none}
@@ -153,9 +162,11 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);paddi
 <body>
 <div class="app">
   <nav id="nav">
-    <h1>داشبورد Claude Code<small>داده‌های محلی ~/.claude</small></h1>
+    <h1>داشبورد <span id="srcName">Claude Code</span><small id="srcDir">داده‌های محلی ~/.claude</small></h1>
+    <div class="seg src"></div>
   </nav>
   <main>
+    <div class="seg src"></div>
     <div class="bar">
       <h2 id="title"></h2>
       <span class="muted small" id="updated"></span>
@@ -184,14 +195,25 @@ const TAB_UI = {
   config:   ['M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4', 'تنظیمات'],
   live:     ['M3 12h4l3-8 4 16 3-8h4', 'زنده'],
 };
+// the tools shown: short name, full name, where its data is; the tabs in OTHER_TABS work for every tool
+const SRC = {claude: ['Claude', 'Claude Code', '~/.claude'], codex: ['Codex', 'Codex', '~/.codex'], antigravity: ['Antigravity', 'Antigravity', '~/.gemini']};
+const OTHER_TABS = ['overview', 'analysis', 'projects', 'sessions'];
 const RANGES = [['t','امروز'],[7,'۷ روز'],[30,'۳۰ روز'],[90,'۹۰ روز'],[0,'همه'],['p','دوره پلن'],['c','دلخواه']];
-const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos'];
-const st = {tab:'overview', days:30, project:'', q:'', live:null, sort:{k:'last', dir:'desc'}, psort:{k:'cost', dir:'desc'}};
+const MODEL_ORDER = ['opus','fable','sonnet','haiku','mythos','gpt','gemini'];
+const st = {src:'claude', tab:'overview', days:30, project:'', q:'', live:null, sort:{k:'last', dir:'desc'}, psort:{k:'cost', dir:'desc'}};
 try { Object.assign(st, JSON.parse(localStorage.getItem('cd') || '{}')); } catch {}
+if (!SRC[st.src]) st.src = 'claude';
+function fitSrc(){   // what only Claude Code has gives way when another tool is shown
+  if (st.src === 'claude') return;
+  if (!OTHER_TABS.includes(st.tab)) st.tab = 'overview';
+  if (st.days === 'p') st.days = 30;
+}
 if (!TABS.some(t => t[0] === st.tab)) st.tab = 'overview';
+fitSrc();
 const $ = s => document.querySelector(s);
-const save = () => { try { localStorage.setItem('cd', JSON.stringify({tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir, sort:st.sort, psort:st.psort})); } catch {} };
-const rq = () => st.days === 'p' ? 'period=plan' : st.days === 't' ? `from=${iso(new Date())}&to=${iso(new Date())}` : st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
+const save = () => { try { localStorage.setItem('cd', JSON.stringify({src:st.src, tab:st.tab, days:st.days, from:st.from, to:st.to, theme:st.theme, runDir:st.runDir, sort:st.sort, psort:st.psort})); } catch {} };
+const rq = () => 'src=' + st.src + '&' + period();
+const period = () => st.days === 'p' ? 'period=plan' : st.days === 't' ? `from=${iso(new Date())}&to=${iso(new Date())}` : st.days === 'c' && st.from && st.to ? `from=${st.from}&to=${st.to}` : `days=${st.days === 'c' ? 30 : st.days}`;
 
 // ---------- Jalali dates (Intl does Gregorian -> Jalali; the reverse is a short search)
 const jfmt = new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', {year:'numeric', month:'numeric', day:'numeric'});
@@ -220,6 +242,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fa = (n, d=0) => Number(n||0).toLocaleString('fa-IR', {maximumFractionDigits:d});
 const tok = n => n >= 1e9 ? fa(n/1e9,2)+' میلیارد' : n >= 1e6 ? fa(n/1e6,1)+' میلیون' : n >= 1e3 ? fa(n/1e3,1)+' هزار' : fa(n);
 const usd = c => fa(c, c < 10 ? 2 : 0) + ' دلار';
+const axUsd = (v, ax) => ax ? fa(v, v < 5 ? 2 : 0) + '$' : usd(v);   // chart axis / tooltip
 const dtf = new Intl.DateTimeFormat('fa-IR', {dateStyle:'medium', timeStyle:'short'});
 const df = new Intl.DateTimeFormat('fa-IR', {month:'short', day:'numeric'});
 const tf = new Intl.DateTimeFormat('fa-IR', {hour:'2-digit', minute:'2-digit'});
@@ -238,7 +261,7 @@ function ago(s){
   return fa(m/1440) + ' روز پیش';
 }
 const short = (s, n=70) => { s = String(s||''); return s.length > n ? s.slice(0,n) + '…' : s; };
-function modelName(m){ return m.replace(/^claude-/,'').replace(/-(\d+)-(\d+)$/,' $1.$2').replace(/-(\d+)$/,' $1'); }
+function modelName(m){ return m.replace(/^claude-/,'').replace(/^(gemini|gpt)-(\d+)-(\d+)/,'$1-$2.$3').replace(/-(\d+)-(\d+)$/,' $1.$2').replace(/-(\d+)$/,' $1'); }
 function modelColor(m){
   const i = MODEL_ORDER.findIndex(k => m.includes(k));
   return `var(--s${i < 0 ? 8 : i + 1})`;
@@ -348,25 +371,33 @@ function dur(ms){
 }
 const advTag = m => m.advisor ? ' <span class="small muted">· مشاور</span>' : '';
 const LIMIT_NAMES = {session:'محدودیت ۵ ساعته', weekly_all:'هفتگی · همه مدل‌ها', weekly_opus:'هفتگی · Opus', weekly_sonnet:'هفتگی · Sonnet'};
-const span = w => w.group === 'session' ? 5 * 36e5 : 7 * 864e5;
+const span = w => (w.minutes || 10080) * 6e4;
+// Codex / Antigravity windows are named by their length and, when there are several, the models they cover
+const winLen = m => m === 10080 ? 'هفتگی' : m >= 1440 ? `${fa(m / 1440)} روزه` : m ? `${fa(m / 60)} ساعته` : 'محدودیت';
+const limitName = w => LIMIT_NAMES[w.kind] || (w.group ? esc(w.kind) : winLen(w.minutes) + (w.name ? ` · ${esc(w.name)}` : ''));
+function winState(w){   // a window that has reset since the reading: the old percentage no longer holds
+  const over = !!w.resetsAt && Date.parse(w.resetsAt) <= Date.now(), pct = over ? 0 : w.pct;
+  return {over, pct, sev: pct >= 90 ? 'crit' : pct >= 75 ? 'warn' : ''};
+}
 function tips(l){
   const out = [], now = Date.now(), s = l.signals || {};
   for (const w of l.windows || []) {
     if (w.pct == null || !w.resetsAt || Date.parse(w.resetsAt) <= now) continue;
     const reset = new Date(w.resetsAt), left = reset - now, frac = Math.max(.02, 1 - left / span(w));
-    if (w.pct >= 100) { out.push(['crit', `${LIMIT_NAMES[w.kind] || esc(w.kind)} پر شده؛ ${when(reset)} (${dur(left)} دیگر) آزاد می‌شود.`]); continue; }
-    if (w.group === 'session') {
+    if (w.pct >= 100) { out.push(['crit', `${limitName(w)} پر شده؛ ${when(reset)} (${dur(left)} دیگر) آزاد می‌شود.`]); continue; }
+    if (w.minutes <= 300) {
       const hitIn = (100 - w.pct) / (w.pct / (span(w) * frac));
       if (w.pct >= 40 && hitIn < left)
-        out.push([w.pct >= 80 ? 'crit' : 'warn', `با سرعت فعلی حدود ساعت ${tf.format(new Date(now + hitIn))} به سقف ۵ ساعته می‌رسید، ${dur(left - hitIn)} پیش از ریست. کار سنگین را بگذارید برای بعد از ${tf.format(reset)}.`]);
-    } else if (w.kind === 'weekly_all') {
+        out.push([w.pct >= 80 ? 'crit' : 'warn', `با سرعت فعلی حدود ساعت ${tf.format(new Date(now + hitIn))} به سقف ${winLen(w.minutes)} می‌رسید، ${dur(left - hitIn)} پیش از ریست. کار سنگین را بگذارید برای بعد از ${tf.format(reset)}.`]);
+    } else if (w.kind === 'weekly_all' || !w.group) {
+      const q = w.group ? 'سهمیه هفتگی' : `سهمیه ${limitName(w)}`;
       const days = left / 864e5, hitIn = (100 - w.pct) / (w.pct / (span(w) * frac));   // local linear pace estimate (claude.ai's "Your usage" note isn't in the usage API)
       if (w.pct >= 25 && hitIn < left)
-        out.push([w.pct >= 90 ? 'crit' : 'warn', `حواستان باشد: با سرعت فعلی سهمیه هفتگی ${when(now + hitIn)} تمام می‌شود، ${dur(left - hitIn)} پیش از ریست (${when(reset)}). تا ریست روزی حدود ${fa((100 - w.pct) / Math.max(days, 1))}٪ مصرف کنید.`]);
+        out.push([w.pct >= 90 ? 'crit' : 'warn', `حواستان باشد: با سرعت فعلی ${q} ${when(now + hitIn)} تمام می‌شود، ${dur(left - hitIn)} پیش از ریست (${when(reset)}). تا ریست روزی حدود ${fa((100 - w.pct) / Math.max(days, 1))}٪ مصرف کنید.`]);
       else if (days < 1.5 && w.pct < 60)
-        out.push(['good', `تا ریست هفتگی ${dur(left)} مانده و ${fa(100 - w.pct)}٪ سهمیه استفاده نشده؛ وقت کارهای سنگین است.`]);
+        out.push(['good', `تا ریست ${q} ${dur(left)} مانده و ${fa(100 - w.pct)}٪ آن استفاده نشده؛ وقت کارهای سنگین است.`]);
       else if (hitIn >= left)
-        out.push(['good', `با سرعت فعلی سهمیه هفتگی تا ریست (${when(reset)}) کم نمی‌آید.`]);
+        out.push(['good', `با سرعت فعلی ${q} تا ریست (${when(reset)}) کم نمی‌آید.`]);
     }
   }
   const p = v => fa(v * 100);
@@ -376,26 +407,38 @@ function tips(l){
   if (s.top && s.top.share > .3) out.push(['info', `نشست «${esc(short(s.top.title, 50))}» به‌تنهایی ${p(s.top.share)}٪ مصرف این هفته را داشته.`]);
   return out.length ? out : [['good', 'مصرف متعادل است؛ پیشنهاد خاصی نیست.']];
 }
+// every tool's limits side by side; a click shows that tool
+function toolCards(all){
+  return `<div class="grid g2s">${SRCS.map((k, i) => {
+    const l = all[i], wins = (l.windows || []).filter(w => w.pct != null);
+    const rows = wins.map(w => {
+      const {over, pct, sev} = winState(w);
+      return `<div class="row"><span>${limitName(w)}</span><b>${fa(pct, 1)}٪</b></div>
+        <div class="meter"><i class="${sev}" style="width:${Math.min(100, pct)}%"></i></div>
+        <div class="small muted" style="margin-bottom:8px">${over ? 'ریست شد؛ منتظر عدد تازه' : w.resetsAt ? 'ریست: ' + near(w.resetsAt) : 'ریست هنوز معلوم نیست'}</div>`; }).join('');
+    const none = l.error ? `<div class="small" style="color:var(--crit)">${esc(l.error)}</div>` : `<div class="small muted">${l.busy ? 'در حال گرفتن لیمیت…' : 'لیمیتی گزارش نشده'}</div>`;
+    return `<button class="card tool ${k === st.src ? 'on' : ''}" data-src="${k}"><h3><span>${SRC[k][0]}${l.plan ? ` <span class="tag ltr">${esc(l.plan)}</span>` : ''}</span>
+      <span class="small ${l.stale ? '' : 'muted'}" ${l.stale ? `style="color:var(--warn)" data-tip="${esc(l.stale)}"` : ''}>${l.stale ? '⚠ ' : ''}${l.at ? ago(l.at) : ''}</span></h3>${rows || none}</button>`;
+  }).join('')}</div>`;
+}
 function limitCards(l){
   const b = l.block || {};
   const local = b.active ? `<div class="small muted">برآورد محلی: ${tok(b.total)} توکن · ${usd(b.cost)} · ${tok(b.burnPerMin)} در دقیقه</div>` : '';
   if (l.error) return `<div class="card"><h3>محدودیت‌های پلن</h3><div class="small" style="color:var(--crit)">${esc(l.error)}${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>${local}</div>`;
   // an old reading (expired login, server limiting) is flagged on every card, not only on hover
   const stale = l.stale ? `<div class="small" style="color:var(--warn)" data-tip="${esc(l.stale)}">⚠ عدد ${ago(l.at)} است${l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}</div>` : '';
-  return l.windows.map(w => {
-    const reset = new Date(w.resetsAt), left = reset - Date.now();
-    // the reading is from before this window reset: the old percentage no longer holds
-    if (w.resetsAt && left <= 0) return `<div class="card stat lim"><h3>${LIMIT_NAMES[w.kind] || esc(w.kind)}</h3>
+  return l.windows.filter(w => w.pct != null).map(w => {
+    const left = new Date(w.resetsAt) - Date.now(), {over, sev} = winState(w);
+    if (over) return `<div class="card stat lim"><h3>${limitName(w)}</h3>
       <div class="v">۰٪</div><div class="meter"><i style="width:0"></i></div>
       <div class="small">ریست شد ${near(w.resetsAt)}</div><div class="small muted">منتظر عدد تازه</div>${stale}
       ${w.group === 'session' ? local : ''}</div>`;
     const at = Math.min(100, Math.max(0, 100 - left / span(w) * 100));
-    const sev = w.pct >= 90 ? 'crit' : w.pct >= 75 ? 'warn' : '';
     // any lead over elapsed time is 'fast', the same condition under which tips() predicts running out
     const pace = w.pct >= 100 ? 'سهمیه پر شده' : w.pct > at ? 'مصرف تند' : at - w.pct <= 5 ? 'مصرف متعادل' : 'مصرف آرام';
     // an idle window has no reset time, so there is no elapsed time to compare with
-    return `<div class="card stat lim"><h3>${LIMIT_NAMES[w.kind] || esc(w.kind)}</h3>
-      <div class="v">${fa(w.pct)}٪</div>
+    return `<div class="card stat lim"><h3>${limitName(w)}</h3>
+      <div class="v">${fa(w.pct, 1)}٪</div>
       <div class="meter" data-tip="نوار: سهمیه مصرف‌شده (${fa(w.pct)}٪)${w.resetsAt ? `\nخط: زمان سپری‌شده (${fa(at)}٪)\nنوار جلوتر از خط = خطر تمام شدن پیش از ریست` : ''}"><i class="${sev}" style="width:${Math.min(100, w.pct)}%"></i>${w.resetsAt ? `<b style="--at:${at}%"></b>` : ''}</div>
       ${w.resetsAt ? `<div class="small">${pace} · ${fa(at)}٪ زمان گذشته</div>` : ''}
       <div class="small">ریست: ${w.resetsAt ? near(w.resetsAt) : 'هنوز معلوم نیست'}</div>${w.resetsAt ? `<div class="small muted">${dur(left)} دیگر</div>` : ''}${stale}
@@ -460,14 +503,15 @@ function blocksCard(a){
     ${fb.length ? `<div class="small mt">برآورد سقف ۵ ساعته: <b>${tok(median(fb.map(f => f.tok)))}</b> توکن ≈ <b>${usd(median(fb.map(f => f.cost)))}</b>${per ? ` · سقف هفتگی حدود <b>${fa(per, 1)}</b> بار این مقدار است` : ''}</div>` : ''}</div>`;
 }
 
+const spanName = a => a.share.minutes === 10080 ? 'این هفته' : a.share.minutes ? 'این دوره' : '۷ روز اخیر';
 function shareCard(a){
   const s = a.share, of = c => s.pct != null ? ` · ${fa(c / (s.cost || 1) * s.pct, 1)}٪ سهمیه` : '';
-  const row = (n, label, c, col) => ({n, label, v: c, c: col, txt: usd(c), tip: `${n}\n${usd(c)} · ${fa(c / (s.cost || 1) * 100)}٪ مصرف این هفته${of(c)}`});
-  return `<div class="card"><h3>سهمیه این هفته کجا رفت${s.pct != null ? ` <span class="tag">${fa(s.pct)}٪ مصرف</span>` : ''}</h3>
-    <div class="small muted">از ریست ${when(s.since)} · ${usd(s.cost)} · سهم هر مورد به نسبت هزینه</div>
+  const row = (n, label, c, col) => ({n, label, v: c, c: col, txt: usd(c), tip: `${n}\n${usd(c)} · ${fa(c / (s.cost || 1) * 100)}٪ مصرف ${spanName(a)}${of(c)}`});
+  return `<div class="card"><h3>سهمیه ${spanName(a)} کجا رفت${s.pct != null ? ` <span class="tag">${fa(s.pct)}٪ مصرف</span>` : ''}</h3>
+    <div class="small muted">از ${s.minutes ? 'ریست ' : ''}${when(s.since)} · ${usd(s.cost)} · سهم هر مورد به نسبت هزینه</div>
     <h4 class="small mt">پروژه‌ها</h4>${hbars(s.projects.map(([n, c]) => ({...row(n, base(n), c), txt: usd(c) + of(c)})))}
     <h4 class="small mt">مدل‌ها</h4>${hbars(s.models.map(([m, c]) => ({...row(m, modelName(m), c, modelColor(m)), txt: usd(c) + of(c)})))}
-    <div class="small mt">زیرعامل‌ها: ${fa(s.sub * 100)}٪ هزینه${s.pct != null ? ` (حدود ${fa(s.sub * s.pct, 1)}٪ سهمیه)` : ''}</div></div>`;
+    ${s.sub ? `<div class="small mt">زیرعامل‌ها: ${fa(s.sub * 100)}٪ هزینه${s.pct != null ? ` (حدود ${fa(s.sub * s.pct, 1)}٪ سهمیه)` : ''}</div>` : ''}</div>`;
 }
 
 function valueCard(a){
@@ -481,23 +525,23 @@ function valueCard(a){
 
 function timeCard(a){
   return `<div class="card"><h3>ساعت و روز پرمصرف (۳۰ روز اخیر، به دلار)</h3>
-    ${barChart(a.hours.map((v, h) => ({v, label: fa(h), tip: `ساعت ${fa(h)} تا ${fa(h + 1)}\n${usd(v)}`})), (v, ax) => ax ? fa(v, 0) + '$' : usd(v))}
+    ${barChart(a.hours.map((v, h) => ({v, label: fa(h), tip: `ساعت ${fa(h)} تا ${fa(h + 1)}\n${usd(v)}`})), axUsd)}
     <div class="mt">${hbars(a.wdays.map((v, i) => ({n: WDAYS[i], v, txt: usd(v)})))}</div></div>`;
 }
 
 function topCard(a){
-  return `<div class="card"><h3>نشست‌های پرهزینه این هفته</h3><table>
+  return `<div class="card"><h3>نشست‌های پرهزینه ${spanName(a)}</h3><table>
     <tr><th>نشست</th><th>هزینه</th><th>فراخوانی</th><th>علت</th></tr>
     ${a.top.map(t => { const why = [t.big > .5 && `زمینه بزرگ ${fa(t.big * 100)}٪`, t.sub > .3 && `زیرعامل ${fa(t.sub * 100)}٪`, t.calls > 300 && 'فراخوانی زیاد'].filter(Boolean).join('، ') || '—';
       return `<tr><td>${esc(short(t.title, 50))}<div class="small muted">${esc(base(t.project))}</div></td><td>${usd(t.cost)}</td><td>${fa(t.calls)}</td><td class="small">${why}</td></tr>`; }).join('')}
-    </table><div class="small muted mt">زمینه بزرگ = سهم هزینه در فراخوانی‌های بالای ۱۵۰ هزار توکن؛ بین کارهای جدا /clear یا /compact.</div></div>`;
+    </table><div class="small muted mt">زمینه بزرگ = سهم هزینه در فراخوانی‌های بالای ۱۵۰ هزار توکن؛ ${st.src === 'claude' ? 'بین کارهای جدا /clear یا /compact.' : 'برای کار جدا گفت‌وگوی تازه باز کنید.'}</div></div>`;
 }
 
 function cacheCard(a){
   const avg = a.cache.length ? a.cache.reduce((s, d) => s + d.rate, 0) / a.cache.length : 0;
   return `<div class="card"><h3>کارایی کش (۳۰ روز اخیر)</h3>
     ${barChart(a.cache.map(d => ({v: d.rate * 100, label: df.format(isoDate(d.day)), tip: `${df.format(isoDate(d.day))}\n${fa(d.rate * 100, 1)}٪ ورودی از کش`})), (v, ax) => fa(v, ax ? 0 : 1) + '٪')}
-    <div class="small muted mt">میانگین ${fa(avg * 100, 1)}٪ توکن‌های ورودی از کش خوانده شده. روز کم‌کش یعنی نشست‌های تازه زیاد یا کش منقضی‌شده (مکث بیش از ۵ دقیقه).</div></div>`;
+    <div class="small muted mt">میانگین ${fa(avg * 100, 1)}٪ توکن‌های ورودی از کش خوانده شده. روز کم‌کش یعنی نشست‌های تازه زیاد یا کش منقضی‌شده${st.src === 'claude' ? ' (مکث بیش از ۵ دقیقه)' : ''}.</div></div>`;
 }
 
 function promptCard(a){
@@ -513,7 +557,11 @@ function errorsCard(a){
 }
 
 V.analysis = async () => {
-  const a = await api('/api/analysis');
+  const a = await api('/api/analysis?src=' + st.src);
+  if (st.src !== 'claude') return `
+  <div class="grid g2">${shareCard(a)}${topCard(a)}</div>
+  <div class="grid g2 mt">${timeCard(a)}${cacheCard(a)}</div>
+  <div class="mt">${promptCard(a)}</div>`;
   return `${weeksCard(a)}
   <div class="grid g2 mt">${blocksCard(a)}${valueCard(a)}</div>
   <div class="grid g2 mt">${shareCard(a)}${topCard(a)}</div>
@@ -522,19 +570,24 @@ V.analysis = async () => {
 };
 
 V.overview = async () => {
-  const [o, l] = await Promise.all([api('/api/overview?' + rq()), api('/api/limits').catch(e => ({error: e.message}))]);
+  const [o, ...all] = await Promise.all([api('/api/overview?' + rq()), ...SRCS.map(k => api('/api/limits?src=' + k).catch(e => ({error: e.message})))]);
+  const l = all[SRCS.indexOf(st.src)], claude = st.src === 'claude';
+  clearTimeout(V._busy);
+  const busy = SRCS.filter((k, i) => all[i].busy);   // CLIs being asked for their limits: redraw once all have answered
+  const wait = async () => (await Promise.all(busy.map(k => api('/api/limits?src=' + k).catch(() => ({}))))).some(x => x.busy) ? V._busy = setTimeout(wait, 5000) : autoRefresh();
+  if (busy.length) V._busy = setTimeout(wait, 5000);
   const r = o.range, cacheRate = r.total ? r.cacheRead / r.total * 100 : 0;
   const oneDay = st.days === 't' || st.days === 'c' && st.from && st.from === st.to;   // a daily chart of one bar says nothing
   const tipColor = {crit:'var(--crit)', warn:'var(--warn)', info:'var(--s1)', good:'var(--good)'};
-  if (st.tab === 'overview') {   // where the limits came from and how old; a failed read says so, the reason on hover
+  if (claude && st.tab === 'overview') {   // where the limits came from and how old; a failed read says so, the reason on hover
     const src = {statusline:'از Claude Code', app:'از اپ Claude', api:'از سرور Anthropic'}[l.source] || 'آخرین داده';
     $('#updated').textContent = l.at ? `محدودیت‌ها ${src} · ${ago(l.at)}${l.stale && l.retryAt ? ' · تلاش دوباره ساعت ' + tf.format(new Date(l.retryAt)) : ''}` : '';
     $('#updated').dataset.tip = l.stale || {statusline:'همان عددی که Claude Code پس از آخرین پاسخ گرفت؛ بدون درخواست به سرور',
       app:'همان عددی که اپ دسکتاپ Claude در بخش مصرف نشان می‌دهد (حدود هر ۱۵ دقیقه)؛ بدون درخواست به سرور'}[l.source] || '';
   }
   const axTok = v => tok(v).replace(' میلیارد','B').replace(' میلیون','M').replace(' هزار','K');
-  const adv = o.models.filter(m => m.advisor), advSum = k => adv.reduce((a, m) => a + m[k], 0), advModel = o.defaults.advisorModel;
-  if (st.tab === 'overview') {
+  const adv = o.models.filter(m => m.advisor), advSum = k => adv.reduce((a, m) => a + m[k], 0), advModel = o.defaults?.advisorModel;
+  if (claude && st.tab === 'overview') {
     const chip = $('#adv'), state = `مشاور ${advModel ? 'روشن' : 'خاموش'}`;
     chip.className = advModel ? 'on' : '';
     chip.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V18h8v-3.3A7 7 0 0 0 12 2z"/></svg>${state}`;
@@ -544,8 +597,9 @@ V.overview = async () => {
       adv.length ? `در این بازه: ${fa(advSum('calls'))} فراخوانی · ${tok(advSum('total'))} توکن · ${usd(advSum('cost'))} (${fa(r.cost ? advSum('cost') / r.cost * 100 : 0, 1)}٪ هزینه)` : 'در این بازه فراخوانی مشاور نبوده'].join('\n');
   }
   return `
-  <div class="grid g2s">${limitCards(l)}${planCard(l)}</div>
-  <div class="card mt"><h3 style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">تاریخچه درصد محدودیت‌ها <span class="key"><span><i style="background:var(--s2)"></i>۵ ساعته</span><span><i style="background:var(--s1)"></i>هفتگی</span></span></h3>${usageChart(o.usage || [])}<div class="small muted">از نمونه‌های اپ دسکتاپ Claude، حدود هر ۱۵ دقیقه وقتی باز است؛ جایی که اپ بسته بوده، خط از نمونه پیش به نمونه بعد کشیده شده</div></div>
+  ${SRCS.length > 1 ? toolCards(all) : ''}
+  <div class="grid g2s mt">${limitCards(l)}${planCard(l)}</div>
+  ${!claude ? '' : `<div class="card mt"><h3 style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">تاریخچه درصد محدودیت‌ها <span class="key"><span><i style="background:var(--s2)"></i>۵ ساعته</span><span><i style="background:var(--s1)"></i>هفتگی</span></span></h3>${usageChart(o.usage || [])}<div class="small muted">از نمونه‌های اپ دسکتاپ Claude، حدود هر ۱۵ دقیقه وقتی باز است؛ جایی که اپ بسته بوده، خط از نمونه پیش به نمونه بعد کشیده شده</div></div>`}
   <div class="card mt"><h3>پیشنهادها${l.plan && !l.renewsAt ? ` <span class="tag">${esc(l.plan)}</span>` : ''}</h3><ul class="tips">${tips(l).map(([k, t]) => `<li><span class="dot" style="background:${tipColor[k]}"></span><span>${t}</span></li>`).join('')}</ul></div>
   <div class="grid g4 mt">
     ${stat(usd(r.cost), 'هزینه تخمینی (به قیمت API)', `${fa(r.calls)} فراخوانی مدل`)}
@@ -554,12 +608,12 @@ V.overview = async () => {
     ${stat(fa(o.projects), 'پروژه', o.firstDate ? 'از ' + when(o.firstDate) : '')}
   </div>
   ${oneDay ? '' : `<div class="grid g2 mt">
-    <div class="card"><h3>هزینه روزانه</h3>${barChart(o.daily.map(d => ({v:d.cost, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${usd(d.cost)}\n${tok(d.tokens)} توکن`})), (v,ax) => ax ? fa(v,0) + '$' : usd(v))}</div>
+    <div class="card"><h3>هزینه روزانه</h3>${barChart(o.daily.map(d => ({v:d.cost, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${usd(d.cost)}\n${tok(d.tokens)} توکن`})), axUsd)}</div>
     <div class="card"><h3>توکن روزانه</h3>${barChart(o.daily.map(d => ({v:d.tokens, label:df.format(isoDate(d.day)), tip:`${df.format(isoDate(d.day))}\n${tok(d.tokens)} توکن\n${usd(d.cost)}`})), axTok)}</div>
   </div>`}
   <div class="grid g2 mt">
     <div class="card"><h3>نقشه فعالیت (فراخوانی مدل در هر ساعت)</h3>${heatmap(o.heat)}</div>
-    <div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.slice(0, 10).map(([n,v]) => ({n, v})))}</div>
+    ${o.tools.length ? `<div class="card"><h3>پرکاربردترین ابزارها</h3>${hbars(o.tools.slice(0, 10).map(([n,v]) => ({n, v})))}</div>` : ''}
   </div>
   <div class="grid g2 mt">
     <div class="card"><h3>مدل‌ها (سهم توکن)</h3>${hbars(o.models.map(m => ({n:m.model + (m.advisor ? ':adv' : ''), label:modelName(m.model) + (m.advisor ? ' · مشاور' : ''), v:m.total, c:modelColor(m.model), txt:usd(m.cost) + (m.known?'':' ؟'), tip:`${m.model}\n${tok(m.total)} توکن\n${usd(m.cost)}\n${fa(m.calls)} فراخوانی`})))}
@@ -576,12 +630,11 @@ V.overview = async () => {
     </table></div>
     <div class="card"><h3>کیفیت کار (بازه انتخابی)</h3><dl class="kv">
       <dt>فراخوانی به ازای هر پیام</dt><dd>${fa(o.turns ? r.calls / o.turns : 0, 1)}</dd>
-      <dt>خطای ابزار</dt><dd>${fa(o.errors)}</dd>
+      ${claude ? `<dt>خطای ابزار</dt><dd>${fa(o.errors)}</dd>` : ''}
       <dt>میانگین هزینه هر نشست</dt><dd>${usd(o.sessions ? r.cost / o.sessions : 0)}</dd>
       <dt>میانگین هزینه هر پیام</dt><dd>${usd(o.turns ? r.cost / o.turns : 0)}</dd></dl></div>
   </div>`;
 };
-
 V.projects = async () => {
   const rows = await api('/api/projects?' + rq());
   const {k, dir} = st.psort, text = k === 'name' || k === 'last';   // every project arrives, so sorting here is enough
@@ -601,8 +654,8 @@ V.projects.after = () => {
 V.sessions = async () => {
   if (st.session) return sessionView(st.session);
   const [list, projs] = await Promise.all([
-    api(`/api/sessions?limit=300&sort=${st.sort.k}&dir=${st.sort.dir}&q=${encodeURIComponent(st.q)}&project=${encodeURIComponent(st.project)}`),
-    api('/api/projects?days=0')]);
+    api(`/api/sessions?src=${st.src}&limit=300&sort=${st.sort.k}&dir=${st.sort.dir}&q=${encodeURIComponent(st.q)}&project=${encodeURIComponent(st.project)}`),
+    api('/api/projects?days=0&src=' + st.src)]);
   V._sessions = list.rows;
   return `<div class="bar">
       <input type="search" id="q" placeholder="جست‌وجو در عنوان و پیام اول…" value="${esc(st.q)}">
@@ -613,7 +666,7 @@ V.sessions = async () => {
       ['پروژه', s => `<span class="ltr small">${esc(short(s.projectName, 34))}</span>`, 'project'],
       ['آخرین فعالیت', s => ago(s.last), 'last'], ['پیام', s => fa(s.turns), 'turns'], ['هزینه', s => usd(s.cost), 'cost'],
       ['مدل', s => modelTags(s.models)], ['زیرعامل', s => s.subagents ? fa(s.subagents) : '', 'subagents'],
-    ], list.rows, true, st.sort)}</div>`;
+    ], list.rows, st.src === 'claude', st.sort)}</div>`;   // only Claude Code's conversations can be opened
 };
 V.sessions.after = () => {
   if (st.session) { $('#backBtn').onclick = () => { st.session = null; render(); }; return; }
@@ -811,14 +864,27 @@ function bindSort(key, textKeys){
   });
 }
 function bindRows(rows, fn){ document.querySelectorAll('tr.click').forEach(tr => tr.onclick = () => fn(rows[+tr.dataset.i])); }
+let SRCS = ['claude'];   // the tools found on this PC
+function setSrc(k){ st.src = k; st.project = st.q = ''; fitSrc(); paintSrc(); paintRange(); go(st.tab); }
+function paintSrc(){
+  const [, name, dir] = SRC[st.src];
+  $('#srcName').textContent = name; $('#srcDir').textContent = 'داده‌های محلی ' + dir;
+  document.querySelectorAll('.src').forEach(el => {
+    el.style.display = SRCS.length > 1 ? '' : 'none';
+    el.innerHTML = SRCS.map(k => `<button data-src="${k}" class="${k === st.src ? 'on' : ''}">${SRC[k][0]}</button>`).join('');
+  });
+  $('#nav').querySelectorAll('button[data-t]').forEach(b => b.style.display = st.src === 'claude' || OTHER_TABS.includes(b.dataset.t) ? '' : 'none');
+  $('#range').querySelector('[data-d=p]').style.display = st.src === 'claude' ? '' : 'none';
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-src]'); if (b) setSrc(b.dataset.src); });
 function go(tab){ st.tab = tab; st.session = null; save(); render(); }
 let drawn = 0;
 async function render(keepFocus){
   const n = ++drawn;   // a slower, older render must not overwrite a newer one
-  $('#nav').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab));
+  $('#nav').querySelectorAll('button[data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === st.tab));
   $('#title').textContent = TABS.find(t => t[0] === st.tab)[1];
   if (!keepFocus) $('#updated').textContent = '';
-  if (st.tab !== 'overview') $('#adv').textContent = '';
+  if (st.tab !== 'overview' || st.src !== 'claude') $('#adv').textContent = '';
   const ranged = ['overview','projects','skills'].includes(st.tab);
   $('#range').style.visibility = ranged ? 'visible' : 'hidden';
   $('#custom').style.display = ranged && st.days === 'c' ? '' : 'none';
@@ -865,8 +931,8 @@ function autoRefresh(){
 }
 setInterval(autoRefresh, 60000);
 document.addEventListener('visibilitychange', autoRefresh);
-applyTheme(); paintRange();
-if (LOCAL || TG_INIT) render();
+applyTheme(); paintRange(); paintSrc();
+if (LOCAL || TG_INIT) api('/api/sources').then(v => { SRCS = v; if (!v.includes(st.src)) st.src = 'claude'; paintSrc(); }).catch(() => {}).then(() => render());
 else $('#view').innerHTML = '<div class="card empty">این صفحه فقط از ربات تلگرام ClaudeDash (دستور /dash) باز می‌شود.</div>';
 // this version, and a link when GitHub has a newer release
 api('/api/version').then(v => $('#ver').innerHTML = ` · نسخه <bdi>${esc(v.version)}</bdi>`

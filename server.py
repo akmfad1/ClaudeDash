@@ -4,7 +4,8 @@
 Reads Claude Code's files under ~/.claude (stdlib only) and serves a Persian RTL page
 plus a small JSON API on 127.0.0.1. Its outside requests: plan limits from
 api.anthropic.com with Claude Code's login token, and the latest release number
-from api.github.com (nothing is sent with it).
+from api.github.com (nothing is sent with it). Codex and Antigravity are read from
+their own local files; their limits come from running their CLIs (providers.py).
 
     python server.py [--port 4848] [--open]
 """
@@ -25,6 +26,9 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+import providers
+from providers import iter_json, norm_model, touch
 
 # The folder holding index.html, pricing.json and the local files; next to ClaudeDash.exe in the packaged build.
 HERE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -50,11 +54,6 @@ def parse_ts(s):
         return None
 
 
-def norm_model(m):
-    m = (m or "").split("/")[-1].replace(".", "-")
-    return m
-
-
 def cost_of(model, i, o, w5, w1, r):
     p = PRICING.get(model)
     if not p:
@@ -73,21 +72,6 @@ def tool_label(name, inp):
     return ""
 
 
-def iter_json(path, tail_bytes=0):
-    with open(path, "rb") as fh:
-        if tail_bytes:
-            fh.seek(0, 2)
-            size = fh.tell()
-            fh.seek(max(0, size - tail_bytes))
-            if size > tail_bytes:
-                fh.readline()  # drop the partial first line
-        for raw in fh:
-            try:
-                yield json.loads(raw)
-            except ValueError:
-                continue
-
-
 def user_text(content):
     """Return (text, is_tool_result_only, error_count) for a user message."""
     if isinstance(content, str):
@@ -103,13 +87,8 @@ def user_text(content):
 
 
 def parse_file(path):
-    s = {
-        "session": None, "cwd": None, "title": None, "prompt": None, "branch": None,
-        "entry": None, "first": None, "last": None, "turns": 0, "errors": 0,
-        "sub": "subagents" in path.parts, "msgs": [], "tools": Counter(), "skills": Counter(),
-        "mcp": Counter(), "agents": Counter(), "apiErrors": [], "compactions": [], "costs": {},
-        "turnTs": [], "errTs": [], "toolIds": {},   # when each prompt was typed; (time, tool) of each failed tool call
-    }
+    s = providers.blank()
+    s["sub"] = "subagents" in path.parts
     for d in iter_json(path):
         t = d.get("type")
         if t == "custom-title":
@@ -125,8 +104,7 @@ def parse_file(path):
             s["compactions"].append({"t": d.get("timestamp"), **{k: meta.get(k) for k in ("trigger", "preTokens", "postTokens")}})
         ts = d.get("timestamp")
         if ts:
-            s["first"] = min(s["first"] or ts, ts)
-            s["last"] = max(s["last"] or ts, ts)
+            touch(s, ts)
         if d.get("cwd") and not s["cwd"]:
             s.update(cwd=d["cwd"], branch=d.get("gitBranch"), entry=d.get("entrypoint"))
         if d.get("sessionId") and not s["session"]:
@@ -180,8 +158,13 @@ def parse_file(path):
 
 # ---------------------------------------------------------------- index
 
+def find_claude_logs():
+    return providers.listing(PROJECTS.glob("**/*.jsonl"))
+
+
 class Index:
-    def __init__(self):
+    def __init__(self, find=find_claude_logs, parse=parse_file):
+        self.find, self.parse = find, parse   # find() -> {path: change key}; parse(path) -> record, None = nothing in it
         self.lock = threading.Lock()
         self.files = {}          # path -> ((mtime, size), parsed)
         self.checked = 0
@@ -194,18 +177,16 @@ class Index:
                 return
             self.checked = time.time()
             changed = False
-            seen = set()
-            for p in PROJECTS.glob("**/*.jsonl"):
-                seen.add(p)
-                try:
-                    st = p.stat()
-                except OSError:
-                    continue
-                key = (st.st_mtime, st.st_size)
+            found = self.find()
+            for p, key in found.items():
                 if self.files.get(p, (None,))[0] != key:
-                    self.files[p] = (key, parse_file(p))
+                    try:
+                        self.files[p] = (key, self.parse(p))
+                    except Exception as e:   # one unreadable file must not hide the rest; it is tried again when it changes
+                        print(f"{p}: {e!r}", file=sys.stderr)
+                        self.files[p] = (key, None)
                     changed = True
-            for p in set(self.files) - seen:
+            for p in set(self.files) - set(found):
                 del self.files[p]
                 changed = True
             if changed or not self.sessions:
@@ -213,7 +194,7 @@ class Index:
 
     def _rebuild(self):
         sessions, msgs, seen = {}, [], set()
-        for path, (_, f) in sorted(self.files.items(), key=lambda kv: kv[1][1]["sub"]):
+        for path, (_, f) in sorted(((p, x) for p, x in self.files.items() if x[1]), key=lambda kv: kv[1][1]["sub"]):
             sid = f["session"] or path.stem
             s = sessions.get(sid)
             if s is None:
@@ -265,7 +246,9 @@ def project_of(cwd):
     return p.lower(), p
 
 
-INDEX = Index()
+INDEX = Index()   # Claude Code
+SOURCES = {"claude": INDEX, "codex": Index(providers.find_codex, providers.parse_codex),
+           "antigravity": Index(providers.find_antigravity, providers.parse_antigravity)}
 
 # ---------------------------------------------------------------- aggregates
 
@@ -320,8 +303,8 @@ def blocks_now(msgs):
             "minutesLeft": int((start + BLOCK - now).total_seconds() // 60), "burnPerMin": s["total"] / elapsed, **s}
 
 
-def overview(w):
-    rows = [m for m in INDEX.msgs if in_window(m["t"], w)]
+def overview(w, ix=INDEX):
+    rows = [m for m in ix.msgs if in_window(m["t"], w)]
     now = datetime.now().astimezone()
     today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
     daily, heat = defaultdict(lambda: [0.0, 0]), [[0] * 24 for _ in range(7)]
@@ -330,27 +313,28 @@ def overview(w):
         d[0] += m["c"]; d[1] += m["tok"]
         heat[(m["t"].weekday() + 2) % 7][m["t"].hour] += 1   # 0 = Saturday (Persian week)
     active = {m["s"] for m in rows}
-    sess = [INDEX.sessions[s] for s in active]
+    sess = [ix.sessions[s] for s in active]
     tools, skills, mcp, agents = Counter(), Counter(), Counter(), Counter()
     for s in sess:
         tools.update(s["tools"]); skills.update(s["skills"]); mcp.update(s["mcp"]); agents.update(s["agents"])
-    return {
+    claude = {} if ix is not INDEX else {
+        "usage": [[x["t"], (x.get("u") or {}).get("fh"), (x.get("u") or {}).get("sd")] for x in app_samples()
+                  if in_window(datetime.fromtimestamp(x["t"] / 1000).astimezone(), w)],
+        "defaults": {k: read_json(CLAUDE / "settings.json").get(k) for k in ("model", "advisorModel")},
+    }
+    return claude | {
         "range": tok_sum(rows),
-        "today": tok_sum(m for m in INDEX.msgs if m["t"] >= today0),
-        "week": tok_sum(m for m in INDEX.msgs if m["t"] >= now - timedelta(days=7)),
-        "month": tok_sum(m for m in INDEX.msgs if m["t"] >= now - timedelta(days=30)),
+        "today": tok_sum(m for m in ix.msgs if m["t"] >= today0),
+        "week": tok_sum(m for m in ix.msgs if m["t"] >= now - timedelta(days=7)),
+        "month": tok_sum(m for m in ix.msgs if m["t"] >= now - timedelta(days=30)),
         "sessions": len(active), "projects": len({s["project"] for s in sess}),
         "turns": sum(s["turns"] for s in sess), "errors": sum(s["errors"] for s in sess),
         "daily": [{"day": k, "cost": v[0], "tokens": v[1]} for k, v in sorted(daily.items())],
         "heat": heat,
-        "usage": [[x["t"], (x.get("u") or {}).get("fh"), (x.get("u") or {}).get("sd")] for x in app_samples()
-                  if in_window(datetime.fromtimestamp(x["t"] / 1000).astimezone(), w)],
         "models": by_model(rows),
-        "defaults": {k: read_json(CLAUDE / "settings.json").get(k) for k in ("model", "advisorModel")},
         "tools": tools.most_common(15), "skills": skills.most_common(),
         "mcp": mcp.most_common(15), "agents": agents.most_common(10),
-        "block": blocks_now(INDEX.msgs),
-        "firstDate": INDEX.msgs[0]["t"].isoformat() if INDEX.msgs else None,
+        "firstDate": ix.msgs[0]["t"].isoformat() if ix.msgs else None,
     }
 
 
@@ -360,9 +344,9 @@ def session_row(s):
         "models": s["models"].most_common(), "topTools": s["tools"].most_common(5)}
 
 
-def projects(w):
+def projects(w, ix=INDEX):
     out = {}
-    for s in INDEX.sessions.values():
+    for s in ix.sessions.values():
         if (w[0] and (not s["last"] or parse_ts(s["last"]) < w[0])) or (w[1] and (not s["first"] or parse_ts(s["first"]) >= w[1])):
             continue
         p = out.setdefault(s["project"], {"key": s["project"], "name": s["projectName"], "sessions": 0,
@@ -387,9 +371,9 @@ SESSION_SORTS = {
 }
 
 
-def sessions(q, project, limit, sort="last", direction="desc"):
+def sessions(q, project, limit, sort="last", direction="desc", ix=INDEX):
     q = (q or "").lower()
-    rows = [s for s in INDEX.sessions.values()
+    rows = [s for s in ix.sessions.values()
             if (not project or s["project"] == project)
             and (not q or q in " ".join(filter(None, [s["title"], s["prompt"], s["projectName"], s["id"]])).lower())]
     rows.sort(key=SESSION_SORTS["last"], reverse=True)   # newest first among equal values
@@ -884,6 +868,7 @@ def limit_weeks(reset, n=8):
 
 def limits():
     v = dict(plan_limits())
+    v["windows"] = [{**w, "minutes": 300 if w["group"] == "session" else 10080} for w in v.get("windows", [])]
     week = next((w for w in v.get("windows", []) if w["kind"] == "weekly_all"), None)
     reset = week and parse_ts(week["resetsAt"])
     cut = reset - timedelta(days=7) if reset else datetime.now().astimezone() - timedelta(days=7)
@@ -911,21 +896,71 @@ def limits():
     return v
 
 
+CLI_TTL = 900   # ask a CLI at most this often, and only while the dashboard is being looked at
+CLI_LIMITS = {"codex": providers.codex_limits, "antigravity": providers.agy_limits}
+_cli = {src: {"next": 0, "busy": False, "err": None} for src in CLI_LIMITS}
+_cli_lock = threading.Lock()
+
+
+def ask_cli(src):
+    state, err, wait = _cli[src], None, CLI_TTL
+    try:
+        save_local(**{"limits_" + src: CLI_LIMITS[src]() | {"at": datetime.now().astimezone().isoformat()}})
+    except providers.NoUsageCommand as e:
+        err, wait = str(e), float("inf")
+    except subprocess.TimeoutExpired:
+        err = "پاسخ CLI دیر شد (شبکه؟)"
+    except Exception as e:
+        err = f"خواندن لیمیت ممکن نشد ({e})"
+    state.update(err=err, next=time.time() + wait, busy=False)
+
+
+def cli_limits(src):
+    """Codex / Antigravity limits: at once the last reading, while the tool's CLI is asked in the background when that
+    is due ("busy"). Codex also logs the limits with every response; whichever is newer counts."""
+    state = _cli[src]
+    with _cli_lock:
+        if not state["busy"] and time.time() >= state["next"]:
+            state["busy"] = True
+            threading.Thread(target=ask_cli, args=(src,), daemon=True).start()
+    v = read_json(LOCAL).get("limits_" + src) or {}
+    logged = max((f["limits"] for _, f in list(SOURCES[src].files.values()) if f and f.get("limits")), key=lambda x: x["at"], default=None)
+    if logged and (not v or parse_ts(logged["at"]) > parse_ts(v["at"])):
+        v = logged
+    if state["err"]:
+        v = {**v, ("stale" if v else "error"): state["err"]}
+    return {"windows": [], **v, "busy": state["busy"]}
+
+
+def main_window(lim):
+    """(window, start) of the longest limit window of a CLI reading; no window when several share that length (each
+    covers its own models) or it has reset since: then simply the last 7 days."""
+    now, wins = datetime.now().astimezone(), [w for w in lim["windows"] if w["minutes"] and parse_ts(w["resetsAt"])]
+    longest = max((w["minutes"] for w in wins), default=0)
+    wins = [w for w in wins if w["minutes"] == longest]
+    if len(wins) == 1 and parse_ts(wins[0]["resetsAt"]) > now:
+        return wins[0], parse_ts(wins[0]["resetsAt"]) - timedelta(minutes=longest)
+    return None, now - timedelta(days=7)
+
+
 PLAN_PRICE = {"pro": 20, "max": 100}   # USD a month; "planPrice" in local.json overrides it (Max 20x is 200)
 
 
-def analysis():
+def analysis(src="claude"):
     """Everything the Analysis tab shows: where the weekly quota went, what the limits hold, when and how the
     work is spent. The quota-share figures split by API-price cost, the best local stand-in for how it counts."""
-    lim = limits()
+    ix, claude = SOURCES[src], src == "claude"
+    lim = limits() if claude else cli_limits(src)
     now, local = datetime.now().astimezone(), read_json(LOCAL)
-    wins = {w["kind"]: w for w in lim.get("windows", [])}
-    week = parse_ts(lim["signals"]["since"])
-    rows = [m for m in INDEX.msgs if m["t"] >= week]
+    if claude:
+        win, week = next((w for w in lim.get("windows", []) if w["kind"] == "weekly_all"), None), parse_ts(lim["signals"]["since"])
+    else:
+        win, week = main_window(lim)
+    rows = [m for m in ix.msgs if m["t"] >= week]
     cost = sum(m["c"] for m in rows) or 1
     proj, model, sess = Counter(), Counter(), defaultdict(lambda: {"cost": 0.0, "tok": 0, "calls": 0, "big": 0.0, "sub": 0.0})
     for m in rows:
-        s = INDEX.sessions.get(m["s"]) or {}
+        s = ix.sessions.get(m["s"]) or {}
         proj[s.get("project", "?")] += m["c"]
         model[m["m"]] += m["c"]
         x = sess[m["s"]]
@@ -934,12 +969,12 @@ def analysis():
         x["sub"] += m["c"] if m["sub"] else 0
     top = []
     for sid, x in sorted(sess.items(), key=lambda kv: -kv[1]["cost"])[:10]:
-        s = INDEX.sessions.get(sid) or {}
+        s = ix.sessions.get(sid) or {}
         top.append({"id": sid, "title": s.get("title") or s.get("prompt") or sid, "project": s.get("projectName"),
                     **x, "big": x["big"] / (x["cost"] or 1), "sub": x["sub"] / (x["cost"] or 1)})
 
     month = now - timedelta(days=30)
-    recent = [m for m in INDEX.msgs if m["t"] >= month]
+    recent = [m for m in ix.msgs if m["t"] >= month]
     hours, wdays, days = [0.0] * 24, [0.0] * 7, defaultdict(lambda: [0, 0])
     pcost, pturns = Counter(), Counter()
     for m in recent:
@@ -947,9 +982,9 @@ def analysis():
         wdays[(m["t"].weekday() + 2) % 7] += m["c"]   # 0 = Saturday
         d = days[m["t"].strftime("%Y-%m-%d")]
         d[0] += m["r"]; d[1] += m["i"] + m["w"] + m["r"]
-        pcost[(INDEX.sessions.get(m["s"]) or {}).get("project", "?")] += m["c"]
+        pcost[(ix.sessions.get(m["s"]) or {}).get("project", "?")] += m["c"]
     tools, errs, names = Counter(), defaultdict(int), {}   # projects are keyed case-blind, shown as first seen
-    for s in INDEX.sessions.values():
+    for s in ix.sessions.values():
         names[s["project"]] = s["projectName"]
         pturns[s["project"]] += sum(1 for t in s["turnTs"] if (parse_ts(t) or month) > month)
         for t, tool in s["errTs"]:
@@ -958,23 +993,8 @@ def analysis():
                 tools[tool] += 1
                 errs[t.strftime("%Y-%m-%d")] += 1
 
-    cycles, renewal = [], parse_ts(local.get("renewal"))
-    if renewal:
-        anchor = renewal.astimezone(timezone.utc)
-        start = period_start(anchor, datetime.now(timezone.utc))
-        for k in range(6):
-            a = month_shift(start, -k)
-            b = month_shift(a, 1)
-            c = sum(m["c"] for m in INDEX.msgs if a <= m["t"] < b)
-            if c or not k:
-                cycles.append({"start": a.isoformat(), "end": b.isoformat(), "cost": c})
-
-    blocks = sorted(local.get("blocks", {}).items(), reverse=True)[:12]
-    return {
-        "weeks": lim.get("weeks", []), "plan": lim.get("plan"),
-        "price": local.get("planPrice") or PLAN_PRICE.get(lim.get("plan")), "cycles": cycles,
-        "blocks": [{"end": k, **x} for k, x in blocks],
-        "share": {"pct": (wins.get("weekly_all") or {}).get("pct"), "since": week.isoformat(), "cost": sum(m["c"] for m in rows),
+    out = {
+        "share": {"pct": (win or {}).get("pct"), "minutes": (win or {}).get("minutes"), "since": week.isoformat(), "cost": sum(m["c"] for m in rows),
                   "projects": [(names.get(k, k), c) for k, c in proj.most_common(8)], "models": model.most_common(),
                   "sub": sum(m["c"] for m in rows if m["sub"]) / cost},
         "top": top, "hours": hours, "wdays": wdays,
@@ -982,6 +1002,26 @@ def analysis():
         "perPrompt": sorted(({"project": names.get(k, k), "cost": c, "turns": pturns[k]} for k, c in pcost.items() if pturns[k] >= 5),
                             key=lambda p: -p["cost"] / p["turns"])[:12],
         "errTools": tools.most_common(10), "errDays": sorted(errs.items()),
+    }
+    if not claude:
+        return out
+
+    # the cards built on Claude's own plan windows and prices
+    cycles, renewal = [], parse_ts(local.get("renewal"))
+    if renewal:
+        anchor = renewal.astimezone(timezone.utc)
+        start = period_start(anchor, datetime.now(timezone.utc))
+        for k in range(6):
+            a = month_shift(start, -k)
+            b = month_shift(a, 1)
+            c = sum(m["c"] for m in ix.msgs if a <= m["t"] < b)
+            if c or not k:
+                cycles.append({"start": a.isoformat(), "end": b.isoformat(), "cost": c})
+    blocks = sorted(local.get("blocks", {}).items(), reverse=True)[:12]
+    return out | {
+        "weeks": lim.get("weeks", []), "plan": lim.get("plan"),
+        "price": local.get("planPrice") or PLAN_PRICE.get(lim.get("plan")), "cycles": cycles,
+        "blocks": [{"end": k, **x} for k, x in blocks],
     }
 
 
@@ -1095,14 +1135,19 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/index.html"):
             return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        src = q.get("src") or "claude"   # which tool; the routes without it are about Claude Code only
+        if src not in SOURCES:
+            return self.send(404, {"error": "not found"})
+        ix = SOURCES[src]
         routes = {
-            "/api/overview": lambda: overview(window(q)),
-            "/api/projects": lambda: projects(window(q)),
-            "/api/limits": limits,
-            "/api/analysis": analysis,
+            "/api/sources": lambda: [k for k, x in SOURCES.items() if k == "claude" or x.find()],
+            "/api/overview": lambda: overview(window(q), ix),
+            "/api/projects": lambda: projects(window(q), ix),
+            "/api/limits": lambda: limits() if src == "claude" else cli_limits(src),
+            "/api/analysis": lambda: analysis(src),
             "/api/version": version,
             "/api/sessions": lambda: sessions(q.get("q"), q.get("project"), int(q.get("limit") or 200),
-                                              q.get("sort"), q.get("dir")),
+                                              q.get("sort"), q.get("dir"), ix),
             "/api/session": lambda: session_detail(q.get("id", "")),
             "/api/config": config,
             "/api/live": lambda: live(int(q.get("minutes") or 30)),
@@ -1112,7 +1157,7 @@ class Handler(BaseHTTPRequestHandler):
         if not fn:
             return self.send(404, {"error": "not found"})
         try:
-            INDEX.refresh()
+            ix.refresh()
             res = fn()
         except Exception as e:  # keep the dashboard alive on one bad file
             return self.send(500, {"error": str(e)})

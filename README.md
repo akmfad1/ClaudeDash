@@ -1,6 +1,6 @@
 # ClaudeDash
 
-داشبورد سبک، فارسی و راست‌چین برای دیدن کارکرد Claude Code روی همین سیستم.
+داشبورد سبک، فارسی و راست‌چین برای دیدن کارکرد Claude Code روی همین سیستم؛ و اگر نصب باشند، لیمیت و مصرف Codex و Antigravity.
 
 ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا مورد تأیید آن نیست. Claude و Claude Code نشان‌های Anthropic هستند.
 
@@ -8,7 +8,7 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 
 (تصویر با داده ساختگی است. [English summary](#english) در پایان صفحه.)
 
-- فقط ویندوز. داده‌ها را از فایل‌های محلی `~/.claude` و `~/.claude.json` می‌خواند.
+- فقط ویندوز. داده‌ها را از فایل‌های محلی `~/.claude` و `~/.claude.json` می‌خواند (و فقط‌خواندنی از `~/.codex` و `~/.gemini/antigravity*`).
 - سرور فقط روی `127.0.0.1` گوش می‌دهد. داشبورد در تلگرام (اختیاری، خاموش به‌طور پیش‌فرض) با تونل frp از راه سرور خودتان باز می‌شود؛ پایین‌تر.
 
 ارتباط‌های بیرونی:
@@ -16,6 +16,7 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 | مقصد | کی | چه چیزی |
 |---|---|---|
 | `api.anthropic.com/api/oauth/usage` | برای کارت محدودیت‌ها و گزارش ربات، فقط وقتی داده تازه از نوار وضعیت Claude Code نیست؛ حداکثر هر ۵ دقیقه و فقط اگر از آخرین خواندن پیام تازه‌ای آمده یا پنجره‌ای ریست شده (بی‌کاری: هر ۳۰ دقیقه؛ پس از خطای 429 فاصله تا ۱ ساعت بیشتر می‌شود) | توکن ورود Claude Code (`~/.claude/.credentials.json`)؛ توکن به صفحه داده نمی‌شود. این نشانی مستند رسمی ندارد |
+| سرورهای OpenAI و Google، از راه CLI خودشان | وقتی «نمای کلی» یا آنالیز باز است؛ برای هر کدام حداکثر هر ۱۵ دقیقه | ClaudeDash دستور `codex app-server` و `agy -p /usage` را در پس‌زمینه اجرا می‌کند تا لیمیت را بگیرد. این دو با ورود خودشان می‌پرسند؛ ClaudeDash توکن آن‌ها را نمی‌خواند، مدلی صدا زده نمی‌شود و سهمیه‌ای مصرف نمی‌شود |
 | `fonts.googleapis.com` و `fonts.gstatic.com` | باز شدن داشبورد در مرورگر | دانلود فونت وزیرمتن |
 | `api.telegram.org` | فقط وقتی `bot.json` توکن دارد | گزارش‌ها، دستورها، پرسش‌های اجازه (با متن دستور یا بخشی از فایل) و پاسخ‌های Claude |
 | `claude.ai` | فقط با کلیک روی افزونه کروم | خواندن تاریخ تمدید پلن |
@@ -131,6 +132,7 @@ release.bat 1.2.3
 - نوار وضعیت Claude Code (ترمینال) درصد ۵ ساعته و هفتگی را پس از هر پاسخ خودش دارد. با `statusline.py` همین عدد در `statusline.json` کنار برنامه ذخیره می‌شود و داشبورد تا ۵ دقیقه از آن استفاده می‌کند، بی درخواست به سرور. نصب در `~/.claude/settings.json`:
   `"statusLine": {"type": "command", "command": "python \"<پوشه ClaudeDash>/statusline.py\""}`. اپ دسکتاپ نوار وضعیت را اجرا نمی‌کند، ولی خودش حدود هر ۱۵ دقیقه همین دو درصد را در `%APPDATA%\Claude\plan-usage-history.json` می‌نویسد؛ داشبورد اگر این عدد از آخرین خواندن تازه‌تر باشد آن را به کار می‌برد. اگر توکن ورود فایل `.credentials.json` منقضی شده باشد، داشبورد خودش آن را تازه می‌کند. منبع و زمان داده بالای صفحه نوشته می‌شود.
 - اگر خواندن محدودیت‌ها ممکن نشود، آخرین داده می‌ماند و بالای صفحه زمان آن و تلاش دوباره می‌آید (دلیل با نگه داشتن موشواره). اگر توکن ورود منقضی باشد، دلیل همین است (بی داده پیشین در کارت محدودیت)؛ با باز کردن Claude Code تازه می‌شود. درگاه را می‌توان با متغیر `PORT` هم داد.
+- Codex و Antigravity: خواننده‌ها در `providers.py` هستند. قالب فایل‌های Antigravity مستند نیست و ممکن است با نسخه تازه خوانده نشود؛ ابزارها و خطاهای آن نشان داده نمی‌شود. لیمیت Antigravity به `agy` نسخه 1.1.11 یا تازه‌تر نیاز دارد. متن گفت‌وگوهای این دو باز نمی‌شود و ربات برایشان هشدار نمی‌دهد.
 - قالب فایل‌های Claude Code ممکن است با نسخه‌های تازه عوض شود؛ خواننده در `server.py` (`parse_file`) است.
 
 ## ربات تلگرام (`bot.py`)
@@ -225,7 +227,8 @@ release.bat 1.2.3
 
 ClaudeDash is a small local dashboard for [Claude Code](https://code.claude.com) usage: plan limits, cost and token
 estimates per project and session, skills and MCP usage, configuration, and an optional Telegram bot to follow, start and
-approve runs from your phone. **The interface is in Persian (right-to-left).** Windows only.
+approve runs from your phone. If OpenAI Codex or Google Antigravity is installed, their limits and usage are shown too.
+**The interface is in Persian (right-to-left).** Windows only.
 
 ClaudeDash is an independent project, not affiliated with or endorsed by Anthropic. Claude and Claude Code are
 trademarks of Anthropic.
@@ -247,7 +250,8 @@ Telegram-signed `initData` for your bot and chat, less than a day old, and nothi
 **What leaves your machine:** plan limits are read from an undocumented `api.anthropic.com` endpoint with Claude Code's
 local login token (at most every 5 minutes); the page loads a font from Google Fonts; the Telegram bot, only if you
 configure it, sends reports, permission prompts and replies through Telegram; the experimental Chrome extension reads the
-plan renewal date from claude.ai when clicked; once a day the dashboard asks api.github.com for the latest release number
+plan renewal date from claude.ai when clicked; while the overview or analysis is open, the `codex` and `agy` CLIs are run
+at most every 15 minutes to ask for their own limits (ClaudeDash does not read their tokens); once a day the dashboard asks api.github.com for the latest release number
 (nothing is downloaded or installed automatically).
 
 **Shared PCs:** the dashboard has no login and `127.0.0.1` is shared by all Windows accounts, so another user on the
