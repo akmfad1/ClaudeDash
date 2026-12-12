@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ClaudeDash Telegram bot: dashboard reports, start/continue Claude Code runs, approve tools.
+"""AI Code Dash Telegram bot: dashboard reports, start/continue Claude Code runs, approve tools.
 
     python bot.py            (settings in bot.json next to this file; see bot.example.json)
 
@@ -47,7 +47,7 @@ WEEKDAYS = ["دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنب
 LIMIT_NAMES = {"session": "۵ ساعته", "weekly_all": "هفتگی", "weekly_opus": "هفتگی Opus", "weekly_sonnet": "هفتگی Sonnet"}
 
 state = {"run": None, "sessions": [], "projects": [], "own": set(),  # own: sessions the bot ran
-         "alerts": dash.read_json(dash.LOCAL).get("alerts", True),   # unprompted reports (on while away)
+         "alerts": dash.read_local().get("alerts", True),   # unprompted reports (on while away)
          "target": None,   # ("new", cwd) or ("sid", session id): where the next plain message goes
          "draft": None,    # a task typed before a project was chosen
          "held": None,     # (session id, text) waiting for "run it separately" on a session open idle in the app
@@ -115,7 +115,7 @@ def mini_app_ok(init):
 
 
 def start_tunnel():
-    """Run frpc so the mini app reaches this dashboard; frpc reconnects by itself and stops with ClaudeDash."""
+    """Run frpc so the mini app reaches this dashboard; frpc reconnects by itself and stops with AI Code Dash."""
     exe = Path(TUNNEL.get("frpc") or dash.HERE / "frpc.exe")
     if not (DASH_URL and TUNNEL.get("token")):
         return
@@ -773,7 +773,7 @@ def cmd_alerts(_=""):
 def cmd_dash(_=""):
     if not DASH_URL:
         return send('داشبورد در تلگرام تنظیم نشده؛ بخش "tunnel" در bot.json (راهنما در README).')
-    send("📊 داشبورد ClaudeDash (فقط دیدن؛ تا وقتی این سیستم روشن است)",
+    send("📊 داشبورد AI Code Dash (فقط دیدن؛ تا وقتی این سیستم روشن است)",
          reply_markup={"inline_keyboard": [[{"text": "باز کردن داشبورد", "web_app": {"url": DASH_URL}}]]})
 
 
@@ -856,18 +856,37 @@ def finished(last):
             send(f"✅ نشست «{short(title(k, opened), 60)}» ({proj(o['cwd'])}) در برنامه Claude کارش تمام شد و منتظر شماست.", k)
 
 
+TOOLS = {"codex": "Codex", "antigravity": "Antigravity"}
+
+
+def tool_windows():
+    """(key, name, window) of each fresh limit window of Claude Code, Codex and Antigravity."""
+    v = dash.plan_limits()
+    dash.record_limits(v)   # feeds the Analysis tab's limit estimates even while the dashboard is closed
+    if not v.get("stale"):   # an old reading may belong to a window that has already reset
+        yield from ((w["kind"], LIMIT_NAMES.get(w["kind"], w["kind"]), w) for w in v.get("windows", []))
+    now = datetime.now().astimezone()
+    for src, tool in TOOLS.items():
+        ix = dash.SOURCES[src]
+        ix.refresh()
+        if not ix.files:   # not used on this PC
+            continue
+        v = dash.cli_limits(src)
+        for w in [] if v.get("stale") else v["windows"]:
+            reset, m = dash.parse_ts(w.get("resetsAt")), w.get("minutes") or 0
+            if w["pct"] is None or reset and reset <= now:
+                continue
+            length = "هفتگی" if m == 10080 else f"{fa(m / 1440)} روزه" if m >= 1440 else f"{fa(m / 60)} ساعته" if m else ""
+            yield f"{src}:{w['kind']}", " · ".join(filter(None, (tool, length, w.get("name")))), w
+
+
 def alerts():
     """Report limits passing 80% / 95% and their reset. What was reported is kept in local.json, so a restart does
     not repeat it; a message that could not be sent is not recorded and is tried again at the next check."""
-    v = dash.plan_limits()
-    if v.get("stale"):   # an old reading may belong to a window that has already reset
-        return
-    dash.record_limits(v)   # feeds the Analysis tab's limit estimates even while the dashboard is closed
-    old = dash.read_json(dash.LOCAL).get("alerted", {})   # kind -> window's reset time, last pct, highest reported
+    old = dash.read_local().get("alerted", {})   # key -> window's reset time, last pct, highest reported
     kept = dict(old)
-    for w in v.get("windows", []):
-        kind, pct, prev = w["kind"], w["pct"] or 0, old.get(w["kind"])
-        name, reset = LIMIT_NAMES.get(kind, kind), dash.parse_ts(w.get("resetsAt"))
+    for kind, name, w in tool_windows():
+        pct, prev, reset = w["pct"] or 0, old.get(kind), dash.parse_ts(w.get("resetsAt"))
         since = prev and dash.parse_ts(prev["reset"])
         # the API's reset time wobbles by a second (19:29:59 / 19:30:00): only a big jump is a new window
         new = prev and (abs(reset - since) > timedelta(hours=1) if reset and since else reset != since)
@@ -931,7 +950,7 @@ def main():
     offset, greeted = 0, not CHAT
     while True:
         # right after Windows starts the network may not be up yet: greet again until it gets through
-        greeted = greeted or send("🤖 ربات ClaudeDash روشن شد. ❓ راهنما", reply_markup=MAIN_KB) is not None
+        greeted = greeted or send("🤖 ربات AI Code Dash روشن شد. ❓ راهنما", reply_markup=MAIN_KB) is not None
         ups = tg("getUpdates", offset=offset, timeout=50, allowed_updates=["message", "callback_query"])
         if ups is None:
             time.sleep(5)

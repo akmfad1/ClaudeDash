@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please do not open a public issue. Use **Security → Report a vulnerability** on this repository
-([private report](https://github.com/akmfad1/ClaudeDash/security/advisories/new)). Persian or English is fine.
+([private report](https://github.com/akmfad1/AICodeDash/security/advisories/new)). Persian or English is fine.
 
 Do not include real tokens, `bot.json` or conversation text in a report.
 

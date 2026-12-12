@@ -2,10 +2,10 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "claudedash",
+      "name": "aicodedash",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["server.py"],
-      "port": 4848
+      "runtimeArgs": ["server.py", "--port", "4858"],
+      "port": 4858
     }
   ]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ClaudeDash - a lightweight local dashboard for Claude Code usage.
+"""AI Code Dash - a lightweight local dashboard for Claude Code usage.
 
 Reads Claude Code's files under ~/.claude (stdlib only) and serves a Persian RTL page
 plus a small JSON API on 127.0.0.1. Its outside requests: plan limits from
@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 import providers
 from providers import iter_json, norm_model, touch
 
-# The folder holding index.html, pricing.json and the local files; next to ClaudeDash.exe in the packaged build.
+# The folder holding index.html, pricing.json and the local files; next to AICodeDash.exe in the packaged build.
 HERE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 PROJECTS = CLAUDE / "projects"
@@ -40,7 +40,7 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 TOKEN_URL = "https://platform.claude.com/v1/oauth/token"   # Claude Code's own OAuth refresh endpoint and client
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 VERSION = "0.2.2"   # release.bat refuses to publish any other number
-REPO = "akmfad1/ClaudeDash"
+REPO = "akmfad1/AICodeDash"
 PRICING = {k: v for k, v in json.loads((HERE / "pricing.json").read_text("utf-8")).items() if not k.startswith("_")}
 COMMAND_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 BLOCK = timedelta(hours=5)
@@ -250,13 +250,25 @@ INDEX = Index()   # Claude Code
 SOURCES = {"claude": INDEX, "codex": Index(providers.find_codex, providers.parse_codex),
            "antigravity": Index(providers.find_antigravity, providers.parse_antigravity)}
 
+
+class AllTools:
+    """Every tool's sessions and calls read as one Index ("all")."""
+    def refresh(self):
+        for ix in SOURCES.values():
+            ix.refresh()
+        self.sessions = {k: s for ix in SOURCES.values() for k, s in ix.sessions.items()}
+        self.msgs = sorted((m for ix in SOURCES.values() for m in ix.msgs), key=lambda m: m["t"])
+
+
+ALL = AllTools()
+
 # ---------------------------------------------------------------- aggregates
 
 def window(q):
     """(start, end) from ?days=N, ?from=YYYY-MM-DD&to=YYYY-MM-DD (local days, end inclusive)
     or ?period=plan (since the last plan renewal)."""
     if q.get("period") == "plan":
-        renewal = parse_ts(read_json(LOCAL).get("renewal"))
+        renewal = parse_ts(read_local().get("renewal"))
         if not renewal:
             raise ValueError("تاریخ تمدید پلن ثبت نشده است (README، بخش تمدید پلن)")
         return period_start(renewal.astimezone(timezone.utc), datetime.now(timezone.utc)), None
@@ -303,7 +315,8 @@ def blocks_now(msgs):
             "minutesLeft": int((start + BLOCK - now).total_seconds() // 60), "burnPerMin": s["total"] / elapsed, **s}
 
 
-def overview(w, ix=INDEX):
+def overview(w, src="claude"):
+    ix = ALL if src == "all" else SOURCES[src]
     rows = [m for m in ix.msgs if in_window(m["t"], w)]
     now = datetime.now().astimezone()
     today0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -317,12 +330,13 @@ def overview(w, ix=INDEX):
     tools, skills, mcp, agents = Counter(), Counter(), Counter(), Counter()
     for s in sess:
         tools.update(s["tools"]); skills.update(s["skills"]); mcp.update(s["mcp"]); agents.update(s["agents"])
-    claude = {} if ix is not INDEX else {
+    own = {"bySource": {k: tok_sum(m for m in x.msgs if in_window(m["t"], w)) for k, x in SOURCES.items()}} if src == "all" else {
+        "usage": limit_history(src, w)} if src != "claude" else {
         "usage": [[x["t"], (x.get("u") or {}).get("fh"), (x.get("u") or {}).get("sd")] for x in app_samples()
                   if in_window(datetime.fromtimestamp(x["t"] / 1000).astimezone(), w)],
         "defaults": {k: read_json(CLAUDE / "settings.json").get(k) for k in ("model", "advisorModel")},
     }
-    return claude | {
+    return own | {
         "range": tok_sum(rows),
         "today": tok_sum(m for m in ix.msgs if m["t"] >= today0),
         "week": tok_sum(m for m in ix.msgs if m["t"] >= now - timedelta(days=7)),
@@ -381,9 +395,9 @@ def sessions(q, project, limit, sort="last", direction="desc", ix=INDEX):
     return {"total": len(rows), "rows": [session_row(s) for s in rows[:limit]]}
 
 
-def conversation(path, sub=False):
+def conversation(path, tail_bytes=0):
     items = []
-    for d in iter_json(Path(path)):
+    for d in iter_json(path, tail_bytes):
         t, msg, ts = d.get("type"), d.get("message") or {}, d.get("timestamp")
         if t == "user" and not d.get("isMeta"):
             content = msg.get("content")
@@ -406,9 +420,12 @@ def conversation(path, sub=False):
     return items
 
 
-def session_extra(files, rows):
+TALK = {"claude": conversation, "codex": providers.codex_conversation, "antigravity": providers.agy_conversation}
+
+
+def session_extra(ix, files, rows):
     """What only the session page shows: per-call details and what Claude Code itself logged."""
-    parsed = [INDEX.files[Path(f)][1] for f in files]
+    parsed = [ix.files[Path(f)][1] for f in files]
     runs = {start: d for p in parsed for start, d in p["costs"].items()}   # last totals of each run; runs add up
     return {
         "cacheWrite1h": sum(m["w1"] for m in rows),
@@ -430,17 +447,19 @@ def sub_entry(path):
 
 
 def session_detail(sid):
-    s = INDEX.sessions.get(sid)
-    if not s:
+    src, ix = next(((k, x) for k, x in SOURCES.items() if sid in x.sessions), (None, None))
+    if not src:
         return None
+    s = ix.sessions[sid]
     main = [f for f in s["files"] if "subagents" not in Path(f).parts]
     subs = [f for f in s["files"] if f not in main]
-    rows = [m for m in INDEX.msgs if m["s"] == sid]
+    rows = [m for m in ix.msgs if m["s"] == sid]
     return session_row(s) | {
+        "src": src,
         "cwd": s["cwd"], "usage": tok_sum(rows), "modelUse": by_model(rows), "tools": s["tools"].most_common(), "skills": s["skills"].most_common(),
         "mcp": s["mcp"].most_common(), "agents": s["agents"].most_common(),
-        "items": conversation(main[0]) if main else [],
-        "subFiles": [sub_entry(f) for f in subs], "extra": session_extra(s["files"], rows),
+        "items": TALK[src](main[0]) if main else [],
+        "subFiles": [sub_entry(f) for f in subs], "extra": session_extra(ix, s["files"], rows),
     }
 
 
@@ -612,6 +631,11 @@ LOCAL = HERE / "local.json"     # machine-local state (not in git): last good pl
 _local_lock = threading.Lock()
 
 
+def read_local():
+    with _local_lock:
+        return read_json(LOCAL)
+
+
 def save_local(**kv):
     with _local_lock:   # a read during another thread's write sees an empty file and would drop its keys
         LOCAL.write_text(json.dumps({**read_json(LOCAL), **kv}, ensure_ascii=False), "utf-8")
@@ -635,7 +659,7 @@ def plan_limits():
     too, so each 429 in a row doubles the wait (Retry-After, at least 5 minutes, at most 1 hour)."""
     with _limits_lock:
         if _limits["ok"] is None:   # after a restart: the saved reading, and its time so an older sample can't replace it
-            _limits["ok"] = read_json(LOCAL).get("limits")
+            _limits["ok"] = read_local().get("limits")
             at = parse_ts((_limits["ok"] or {}).get("at"))
             _limits["read"] = at.timestamp() if at else 0
         return _plan_limits()
@@ -715,7 +739,7 @@ def _plan_limits():
     if not err:
         req = urllib.request.Request(USAGE_URL, headers={
             "Authorization": "Bearer " + oauth["accessToken"], "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": "claudedash"})
+            "User-Agent": "aicodedash"})
         try:
             j = json.loads(urllib.request.urlopen(req, timeout=10).read())
             wins = [{"kind": x.get("kind"), "group": x.get("group"), "pct": x.get("percent"),
@@ -751,7 +775,7 @@ def refresh_token(oauth):
     if not oauth.get("refreshToken"):
         return oauth, "توکن ورود منقضی شده؛ claude را یک بار در ترمینال باز کنید تا تازه شود"
     req = urllib.request.Request(TOKEN_URL, method="POST", headers={"Content-Type": "application/json",
-                                 "User-Agent": "claudedash"}, data=json.dumps({
+                                 "User-Agent": "aicodedash"}, data=json.dumps({
         "grant_type": "refresh_token", "refresh_token": oauth["refreshToken"], "client_id": CLIENT_ID}).encode())
     try:
         j = json.loads(urllib.request.urlopen(req, timeout=15).read())
@@ -786,7 +810,7 @@ def version():
     if time.time() >= _newer["until"]:
         _newer.update(until=time.time() + 86400, v=None)
         req = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/latest",
-                                     headers={"User-Agent": "claudedash"})
+                                     headers={"User-Agent": "aicodedash"})
         try:
             tag = json.loads(urllib.request.urlopen(req, timeout=5).read())["tag_name"].removeprefix("v")
             if tuple(map(int, tag.split("."))) > tuple(map(int, VERSION.split("."))):
@@ -832,7 +856,7 @@ def record_limits(v):
     if v.get("stale"):   # an old reading may belong to a window that has already reset
         return
     INDEX.refresh()
-    local = read_json(LOCAL)
+    local = read_local()
     for name, kind in (("weeks", "weekly_all"), ("blocks", "session")):
         w = next((w for w in v.get("windows", []) if w["kind"] == kind), None)
         reset, pct = w and parse_ts(w["resetsAt"]), w and w["pct"]
@@ -851,7 +875,7 @@ def record_limits(v):
 
 def limit_weeks(reset, n=8):
     """Local tokens and cost of each of the last n weekly-limit windows, with the weekly percent last seen in it."""
-    snaps = read_json(LOCAL).get("weeks", {})
+    snaps = read_local().get("weeks", {})
     anchor = reset or max(map(parse_ts, snaps), default=None)
     if not anchor:
         return []
@@ -888,7 +912,7 @@ def limits():
     v["block"] = blocks_now(INDEX.msgs)
     record_limits(v)
     v["weeks"] = limit_weeks(reset)
-    renewal =parse_ts(read_json(LOCAL).get("renewal"))   # set by hand: only claude.ai's billing page knows it
+    renewal = parse_ts(read_local().get("renewal"))   # set by hand: only claude.ai's billing page knows it
     if renewal:
         anchor, now = renewal.astimezone(timezone.utc), datetime.now(timezone.utc)
         v["periodStart"] = period_start(anchor, now).isoformat()
@@ -896,7 +920,8 @@ def limits():
     return v
 
 
-CLI_TTL = 900   # ask a CLI at most this often, and only while the dashboard is being looked at
+CLI_TTL = 900   # ask a CLI at most this often, and only while the dashboard is being looked at or bot reports are on
+HISTORY = HERE / "limits.jsonl"   # one line for each CLI answer: the percentages of that moment
 CLI_LIMITS = {"codex": providers.codex_limits, "antigravity": providers.agy_limits}
 _cli = {src: {"next": 0, "busy": False, "err": None} for src in CLI_LIMITS}
 _cli_lock = threading.Lock()
@@ -905,7 +930,10 @@ _cli_lock = threading.Lock()
 def ask_cli(src):
     state, err, wait = _cli[src], None, CLI_TTL
     try:
-        save_local(**{"limits_" + src: CLI_LIMITS[src]() | {"at": datetime.now().astimezone().isoformat()}})
+        v, now = CLI_LIMITS[src](), datetime.now().astimezone()
+        save_local(**{"limits_" + src: v | {"at": now.isoformat()}})
+        with open(HISTORY, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"src": src, "t": now.timestamp(), "pct": providers.percents(v)}) + "\n")
     except providers.NoUsageCommand as e:
         err, wait = str(e), float("inf")
     except subprocess.TimeoutExpired:
@@ -923,13 +951,20 @@ def cli_limits(src):
         if not state["busy"] and time.time() >= state["next"]:
             state["busy"] = True
             threading.Thread(target=ask_cli, args=(src,), daemon=True).start()
-    v = read_json(LOCAL).get("limits_" + src) or {}
+    v = read_local().get("limits_" + src) or {}
     logged = max((f["limits"] for _, f in list(SOURCES[src].files.values()) if f and f.get("limits")), key=lambda x: x["at"], default=None)
     if logged and (not v or parse_ts(logged["at"]) > parse_ts(v["at"])):
         v = logged
     if state["err"]:
         v = {**v, ("stale" if v else "error"): state["err"]}
     return {"windows": [], **v, "busy": state["busy"]}
+
+
+def limit_history(src, w):
+    """[time (ms), {window: percent}] of Codex / Antigravity: the CLI's answers and what Codex logged itself."""
+    rows = [(d["t"], d["pct"]) for d in (iter_json(HISTORY) if HISTORY.exists() else ()) if d["src"] == src]
+    rows += [x for _, f in list(SOURCES[src].files.values()) if f for x in f.get("limitLog", ())]
+    return [[t * 1000, pct] for t, pct in sorted(rows, key=lambda x: x[0]) if in_window(datetime.fromtimestamp(t).astimezone(), w)]
 
 
 def main_window(lim):
@@ -949,9 +984,9 @@ PLAN_PRICE = {"pro": 20, "max": 100}   # USD a month; "planPrice" in local.json 
 def analysis(src="claude"):
     """Everything the Analysis tab shows: where the weekly quota went, what the limits hold, when and how the
     work is spent. The quota-share figures split by API-price cost, the best local stand-in for how it counts."""
-    ix, claude = SOURCES[src], src == "claude"
-    lim = limits() if claude else cli_limits(src)
-    now, local = datetime.now().astimezone(), read_json(LOCAL)
+    ix, claude = ALL if src == "all" else SOURCES[src], src == "claude"
+    lim = limits() if claude else {"windows": []} if src == "all" else cli_limits(src)
+    now, local = datetime.now().astimezone(), read_local()
     if claude:
         win, week = next((w for w in lim.get("windows", []) if w["kind"] == "weekly_all"), None), parse_ts(lim["signals"]["since"])
     else:
@@ -1027,49 +1062,27 @@ def analysis(src="claude"):
 
 # ---------------------------------------------------------------- live
 
-def live(minutes=30):
+def live(minutes=30, src="claude"):
     cut = time.time() - minutes * 60
-    events, active = [], []
-    for p in PROJECTS.glob("**/*.jsonl"):
-        try:
-            mt = p.stat().st_mtime
-        except OSError:
+    events, active = [], {}
+    for k, ix in SOURCES.items():
+        if src not in (k, "all"):
             continue
-        if mt < cut:
-            continue
-        s = INDEX.sessions.get(p.stem) or next((x for x in INDEX.sessions.values() if str(p) in x["files"]), None)
-        label = (s and (s["title"] or s["prompt"])) or p.stem
-        sid, proj = (s["id"], s["projectName"]) if s else (p.stem, "")
-        sub = "subagents" in p.parts
-        old = next((a for a in active if a["id"] == sid), None)   # a resumed session can span several files
-        if not sub and (not old or old["mtime"] < mt):
-            if old:
-                active.remove(old)
-            active.append({"id": sid, "title": label, "project": proj, "mtime": mt,
-                           "idleSec": int(time.time() - mt)})
-        for d in iter_json(p, tail_bytes=200_000):
-            t, msg, ts = d.get("type"), d.get("message") or {}, d.get("timestamp")
-            if not ts:
+        for p, (_, f) in list(ix.files.items()):
+            at = f and parse_ts(f["last"])
+            sid = f and (f["session"] or p.stem)
+            s = ix.sessions.get(sid)
+            if not at or not s or at.timestamp() < cut:
                 continue
-            base = {"t": ts, "session": sid, "title": label, "project": proj, "sub": sub}
-            if t == "user" and not d.get("isMeta"):
-                text, only_results, errs = user_text(msg.get("content"))
-                if errs:
-                    events.append(base | {"k": "error", "text": "خطای ابزار"})
-                if text and not only_results:
-                    events.append(base | {"k": "user", "text": text[:240]})
-            elif t == "assistant":
-                for c in msg.get("content") or []:
-                    if c.get("type") == "tool_use":
-                        events.append(base | {"k": "tool", "name": c.get("name"),
-                                              "text": tool_label(c.get("name"), c.get("input"))[:160]})
-                    elif c.get("type") == "text" and c.get("text", "").strip():
-                        events.append(base | {"k": "assistant", "text": c["text"][:240]})
-    events.sort(key=lambda e: e["t"], reverse=True)
-    active.sort(key=lambda a: -a["mtime"])
+            at = at.timestamp()
+            base = {"session": sid, "src": k, "title": s["title"] or s["prompt"] or sid, "project": s["projectName"]}
+            if not f["sub"] and (sid not in active or active[sid]["at"] < at):   # a resumed session can span several files
+                active[sid] = base | {"at": at, "idleSec": int(time.time() - at)}
+            events += [base | i | {"sub": f["sub"], "text": i["text"][:240]} for i in TALK[k](p, 200_000) if i["t"]]
+    events.sort(key=lambda e: parse_ts(e["t"]), reverse=True)
     since = datetime.now().astimezone() - timedelta(minutes=minutes)
-    models = sorted(by_model(m for m in INDEX.msgs if m["t"] >= since), key=lambda x: -x["cost"])
-    return {"active": active, "events": events[:80], "models": models}
+    models = sorted(by_model(m for m in (ALL if src == "all" else SOURCES[src]).msgs if m["t"] >= since), key=lambda x: -x["cost"])
+    return {"active": sorted(active.values(), key=lambda a: -a["at"]), "events": events[:80], "models": models}
 
 
 def proc_started(pid):
@@ -1124,7 +1137,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def remote_ok(self, path):
         """Through the tunnel: the page itself, and read-only data for a request Telegram signed for the bot's chat."""
-        if path in ("/", "/index.html"):
+        if path in ("/", "/index.html", "/icon.ico"):
             return True
         return path not in REMOTE_DENY and bool(REMOTE_AUTH and REMOTE_AUTH(self.headers.get("X-Telegram-Init", "")))
 
@@ -1135,13 +1148,15 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path in ("/", "/index.html"):
             return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-        src = q.get("src") or "claude"   # which tool; the routes without it are about Claude Code only
-        if src not in SOURCES:
+        if u.path == "/icon.ico":
+            return self.send(200, (HERE / "icon.ico").read_bytes(), "image/x-icon")
+        src = q.get("src") or "claude"   # which tool, or "all"; the routes without it are about Claude Code only
+        if src != "all" and src not in SOURCES:
             return self.send(404, {"error": "not found"})
-        ix = SOURCES[src]
+        ix = ALL if src == "all" else SOURCES[src]
         routes = {
             "/api/sources": lambda: [k for k, x in SOURCES.items() if k == "claude" or x.find()],
-            "/api/overview": lambda: overview(window(q), ix),
+            "/api/overview": lambda: overview(window(q), src),
             "/api/projects": lambda: projects(window(q), ix),
             "/api/limits": lambda: limits() if src == "claude" else cli_limits(src),
             "/api/analysis": lambda: analysis(src),
@@ -1150,7 +1165,7 @@ class Handler(BaseHTTPRequestHandler):
                                               q.get("sort"), q.get("dir"), ix),
             "/api/session": lambda: session_detail(q.get("id", "")),
             "/api/config": config,
-            "/api/live": lambda: live(int(q.get("minutes") or 30)),
+            "/api/live": lambda: live(int(q.get("minutes") or 30), src),
             "/api/dirs": run_dirs,
         }
         fn = routes.get(u.path)
@@ -1166,7 +1181,7 @@ class Handler(BaseHTTPRequestHandler):
     def page_post(self, fn):
         # Starts programs or edits settings: only the dashboard page itself may call it. A custom header can't be sent
         # cross-site without a CORS preflight (never granted).
-        if self.headers.get("X-ClaudeDash") != "1":
+        if self.headers.get("X-AICodeDash") != "1":
             return self.send(403, {"error": "forbidden"})
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
@@ -1231,12 +1246,12 @@ def main():
     t0 = time.time()
     INDEX.refresh()
     print(f"Indexed {len(INDEX.sessions)} sessions / {len(INDEX.msgs)} API calls in {time.time() - t0:.1f}s")
-    print(f"ClaudeDash: {URL}")
+    print(f"AI Code Dash: {URL}")
     srv = bind()
     if "--open" in sys.argv:
         webbrowser.open(URL)
     if not srv:
-        sys.exit(f"ClaudeDash is already running on port {PORT}: {URL}")
+        sys.exit(f"AI Code Dash is already running on port {PORT}: {URL}")
     srv.serve_forever()
 
 

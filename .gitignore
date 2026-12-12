@@ -3,13 +3,13 @@ __pycache__/
 .claude/settings.local.json
 bot.json
 local.json
-claudedash.log
+limits.jsonl
+*.log
 build/
 dist/
 *.spec
 frpc.exe
 frpc.toml
-frpc.log
 HUB-ADD-USER.txt
 statusline.json
 statusline.tmp

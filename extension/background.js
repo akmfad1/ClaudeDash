@@ -33,8 +33,8 @@ async function update() {
 
   const renewal = plan.plan_ending_at ? null : plan.next_charge_at;   // a cancelled plan clears the date
   const r = await fetch(DASH, {method: 'POST', body: JSON.stringify({renewal})})
-    .catch(() => { throw new Error('ClaudeDash باز نیست'); });
-  if (!r.ok) throw new Error(`ClaudeDash نپذیرفت (${r.status})؛ برنامه را از نو اجرا کنید`);
+    .catch(() => { throw new Error('AI Code Dash باز نیست'); });
+  if (!r.ok) throw new Error(`AI Code Dash نپذیرفت (${r.status})؛ برنامه را از نو اجرا کنید`);
   return renewal ? 'تمدید بعدی: ' + new Date(renewal).toLocaleString('fa-IR') : 'پلن تمدید نمی‌شود';
 }
 

@@ -1,11 +1,11 @@
 ---
 name: release
-description: Build a new ClaudeDash version and publish it as a GitHub release (release.bat)
+description: Build a new AI Code Dash version and publish it as a GitHub release (release.bat)
 argument-hint: "[1.2.3]"
 disable-model-invocation: true
 ---
 
-Publish a ClaudeDash release with as few tool calls as possible. Do not read source files.
+Publish an AI Code Dash release with as few tool calls as possible. Do not read source files.
 
 1. Version: `$ARGUMENTS`. If empty, run `git describe --tags --abbrev=0` and ask which version with
    AskUserQuestion (next patch recommended; `1.0.0` when there is no tag yet).

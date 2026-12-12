@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ClaudeDash in one process: the dashboard, the Telegram bot (when bot.json has a token) and a tray icon.
+"""AI Code Dash in one process: the dashboard, the Telegram bot (when bot.json has a token) and a tray icon.
 
     pythonw app.py [--open] [--port 4848]        (start.bat)
 
@@ -13,10 +13,10 @@ import webbrowser
 import winreg
 from pathlib import Path
 
-FROZEN = getattr(sys, "frozen", False)   # packaged as ClaudeDash.exe (build.bat)
+FROZEN = getattr(sys, "frozen", False)   # packaged as AICodeDash.exe (build.bat)
 HERE = Path(sys.executable if FROZEN else __file__).resolve().parent
 if sys.stdout is None:   # pythonw has no console: log to a file instead
-    sys.stdout = sys.stderr = open(HERE / "claudedash.log", "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = open(HERE / "aicodedash.log", "a", encoding="utf-8", buffering=1)
 
 import pystray                      # noqa: E402
 from PIL import Image, ImageDraw    # noqa: E402
@@ -24,7 +24,7 @@ from PIL import Image, ImageDraw    # noqa: E402
 import bot                          # noqa: E402
 import server                       # noqa: E402
 
-NAME, RUN_KEY = "ClaudeDash", r"Software\Microsoft\Windows\CurrentVersion\Run"
+NAME, RUN_KEY = "AI Code Dash", r"Software\Microsoft\Windows\CurrentVersion\Run"
 COMMAND = (f'"{sys.executable}" --tray' if FROZEN
            else f'"{Path(sys.executable).with_name("pythonw.exe")}" "{HERE / "app.py"}"')
 # A double-clicked exe opens the dashboard; the "start with Windows" entry (--tray) stays quiet.
@@ -55,14 +55,10 @@ def away():
 
 
 def image(on):
-    """Blue tile with three bars; a green dot while bot reports are on."""
-    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((2, 2, 62, 62), 14, fill=(42, 120, 214))
-    for x, h in ((13, 18), (27, 32), (41, 24)):
-        d.rectangle((x, 52 - h, x + 9, 52), fill="white")
+    """The app's icon; a green dot while bot reports are on."""
+    im = Image.open(HERE / "icon.ico").ico.getimage((64, 64)).convert("RGBA")
     if on:
-        d.ellipse((38, 0, 64, 26), fill=(46, 160, 67), outline="white", width=3)
+        ImageDraw.Draw(im).ellipse((38, 0, 64, 26), fill=(46, 160, 67), outline="white", width=3)
     return im
 
 
@@ -85,7 +81,7 @@ def quit_app(icon):
     if run and run.proc.poll() is None:
         run.stop()
     if bot.TOKEN and bot.CHAT:
-        bot.send("⏹ ClaudeDash بسته شد؛ ربات تا اجرای دوباره جواب نمی‌دهد.")
+        bot.send("⏹ AI Code Dash بسته شد؛ ربات تا اجرای دوباره جواب نمی‌دهد.")
     icon.stop()
 
 

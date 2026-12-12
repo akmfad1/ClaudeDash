@@ -1,4 +1,4 @@
-"""Readers for the other coding agents ClaudeDash shows: OpenAI Codex and Google Antigravity.
+"""Readers for the other coding agents AI Code Dash shows: OpenAI Codex and Google Antigravity.
 
 Each find_*() lists the local files as path -> change key, and each parse_*() turns one file into the record
 server.parse_file() makes for Claude Code, so server.Index treats them alike. The *_limits() functions ask the
@@ -97,11 +97,16 @@ def codex_title(sid):
     return title
 
 
+def codex_text(item):
+    return " ".join(c.get("text") or "" for c in item.get("content") or []).strip()
+
+
 def parse_codex(path):
     s, model, effort = blank(), "?", None
+    log = s["limitLog"] = []   # (time, window -> percent) for the history chart: each change, else every 15 minutes
     for d in iter_json(path):
         t, p, ts = d.get("type"), d.get("payload") or {}, d.get("timestamp")
-        if ts:
+        if ts and p.get("type") != "thread_settings_applied":   # also written when an old session is merely opened
             touch(s, ts)
         if t == "session_meta" and not s["session"]:
             s.update(session=p.get("id"), cwd=drive(p.get("cwd") or ""), entry=p.get("originator"),
@@ -115,20 +120,48 @@ def parse_codex(path):
                               u.get("output_tokens", 0), w, 0, r, u.get("reasoning_output_tokens", 0), effort))
         elif t == "event_msg" and p.get("type") == "token_count" and p.get("rate_limits"):
             s["limits"] = {"plan": p["rate_limits"].get("plan_type"), "windows": codex_windows([p["rate_limits"]]), "at": ts}
+            t, pct = datetime.fromisoformat(ts).timestamp(), percents(s["limits"])
+            if not log or log[-1][1] != pct or t - log[-1][0] >= 900:
+                log.append((t, pct))
         elif t == "event_msg" and p.get("type") == "item_completed":
             item = p.get("item") or {}
             if item.get("type") == "UserMessage":
                 s["turns"] += 1
                 s["turnTs"].append(ts)
                 if not s["prompt"]:
-                    text = " ".join(c.get("text") or "" for c in item.get("content") or [])
-                    s["prompt"] = html.unescape(text).strip()[:200]
+                    s["prompt"] = html.unescape(codex_text(item))[:200]
             elif item.get("type") in ("FileChange", "WebSearch", "McpToolCall"):
                 s["tools"][item["type"]] += 1
         elif t == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
             s["tools"][p.get("name") or "?"] += 1
     s["title"] = codex_title(s["session"])
     return s
+
+
+def codex_conversation(path, tail_bytes=0):
+    """The session as server.conversation() lists one."""
+    items = []
+    for d in iter_json(path, tail_bytes):
+        t, p = d.get("type"), d.get("payload") or {}
+        add = lambda k, text, **kw: items.append({"k": k, "t": d.get("timestamp"), "text": text, **kw})
+        if t == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
+            add("tool", (p.get("input") or p.get("arguments") or "")[:300], name=p.get("name"))
+        elif t == "event_msg" and p.get("type") == "item_completed":
+            item = p.get("item") or {}
+            kind = item.get("type")
+            if kind == "UserMessage":
+                add("user", html.unescape(codex_text(item))[:4000])
+            elif kind == "AgentMessage":
+                add("assistant", codex_text(item)[:6000])
+            elif kind == "FileChange":
+                add("tool", ", ".join(item.get("changes") or {}), name=kind)
+            elif kind == "WebSearch":
+                add("tool", item.get("query") or "", name=kind)
+            elif kind == "McpToolCall":
+                add("tool", f"{item.get('server')}/{item.get('tool')}", name=kind)
+                if item.get("error"):
+                    add("error", (item["error"].get("message") or "")[:600])
+    return items
 
 
 def codex_windows(limits):
@@ -144,6 +177,10 @@ def codex_windows(limits):
             out.append({"kind": f"{lim.get('limitId', lim.get('limit_id'))}:{k}", "name": name, "minutes": minutes,
                         "pct": w.get("usedPercent", w.get("used_percent")), "resetsAt": reset and iso(reset)})
     return out
+
+
+def percents(lim):
+    return {w["kind"]: w["pct"] for w in lim["windows"]}
 
 
 def cli(name):
@@ -166,7 +203,7 @@ def codex_limits():
         def send(**d):
             p.stdin.write(json.dumps(d).encode() + b"\n")
             p.stdin.flush()
-        send(id=0, method="initialize", params={"clientInfo": {"name": "claudedash", "title": "ClaudeDash", "version": "1"}})
+        send(id=0, method="initialize", params={"clientInfo": {"name": "aicodedash", "title": "AI Code Dash", "version": "1"}})
         for line in p.stdout:
             d = json.loads(line)
             if d.get("id") == 0:
@@ -249,7 +286,7 @@ def agy_summary(cid):
     return title, prompt, folder
 
 
-AGY_PROMPT = 14   # steps.step_type of a message the user typed
+AGY_PROMPT, AGY_REPLY = 14, 15   # steps.step_type: a message the user typed, an answer of the model
 
 
 def parse_antigravity(path):
@@ -284,6 +321,24 @@ def parse_antigravity(path):
             s["msgs"].append((u[11].decode("utf-8", "replace"), ts, model, u.get(2, 0), u.get(3, 0), u.get(4, 0), 0,
                               u.get(5, 0), u.get(9, 0), effort))
     return s
+
+
+def agy_conversation(path, tail_bytes=0):
+    """The conversation as server.conversation() lists one; with tail_bytes only its last steps."""
+    steps = query(path, "select step_type, metadata, case when step_type in (14, 15) then step_payload end, error_details "
+                        "from steps order by idx desc limit ?", 200 if tail_bytes else -1)
+    items, text = [], lambda b: b.decode("utf-8", "replace").strip()
+    for kind, meta, payload, err in reversed(steps):
+        m, body = message(meta or b""), message(payload or b"")
+        created = message(m.get(1, b"")).get(1)
+        call = message(m.get(4, b""))   # 2 tool name, 3 its input as JSON; m[30] a short description of the call
+        found = {"user": kind == AGY_PROMPT and text(message(body.get(19, b"")).get(2, b""))[:4000],
+                 "assistant": kind == AGY_REPLY and text(message(body.get(20, b"")).get(1, b""))[:6000],
+                 "tool": 2 in call and text(m.get(30) or call.get(3, b""))[:300],
+                 "error": err and text(message(err).get(2, b""))[:600]}
+        items += [{"k": k, "t": created and iso(created), "text": v, **({"name": text(call[2])} if k == "tool" else {})}
+                  for k, v in found.items() if v]
+    return items
 
 
 class NoUsageCommand(ValueError):

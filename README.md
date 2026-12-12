@@ -1,10 +1,12 @@
-# ClaudeDash
+# AI Code Dash
+
+<img src="docs/logo.png" width="180" alt="AI Code Dash">
 
 داشبورد سبک، فارسی و راست‌چین برای دیدن کارکرد Claude Code روی همین سیستم؛ و اگر نصب باشند، لیمیت و مصرف Codex و Antigravity.
 
-ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا مورد تأیید آن نیست. Claude و Claude Code نشان‌های Anthropic هستند.
+AI Code Dash ابزاری مستقل است و وابسته به Anthropic، OpenAI، Google یا Telegram یا مورد تأیید آن‌ها نیست. نام‌ها و نشان‌های Claude، Codex، Antigravity و Telegram از آنِ صاحبانشان است. (نام پیشین این برنامه ClaudeDash بود.)
 
-![نمای کلی ClaudeDash با داده ساختگی](docs/screenshot.png)
+![نمای کلی AI Code Dash با داده ساختگی](docs/screenshot.png)
 
 (تصویر با داده ساختگی است. [English summary](#english) در پایان صفحه.)
 
@@ -16,11 +18,11 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 | مقصد | کی | چه چیزی |
 |---|---|---|
 | `api.anthropic.com/api/oauth/usage` | برای کارت محدودیت‌ها و گزارش ربات، فقط وقتی داده تازه از نوار وضعیت Claude Code نیست؛ حداکثر هر ۵ دقیقه و فقط اگر از آخرین خواندن پیام تازه‌ای آمده یا پنجره‌ای ریست شده (بی‌کاری: هر ۳۰ دقیقه؛ پس از خطای 429 فاصله تا ۱ ساعت بیشتر می‌شود) | توکن ورود Claude Code (`~/.claude/.credentials.json`)؛ توکن به صفحه داده نمی‌شود. این نشانی مستند رسمی ندارد |
-| سرورهای OpenAI و Google، از راه CLI خودشان | وقتی «نمای کلی» یا آنالیز باز است؛ برای هر کدام حداکثر هر ۱۵ دقیقه | ClaudeDash دستور `codex app-server` و `agy -p /usage` را در پس‌زمینه اجرا می‌کند تا لیمیت را بگیرد. این دو با ورود خودشان می‌پرسند؛ ClaudeDash توکن آن‌ها را نمی‌خواند، مدلی صدا زده نمی‌شود و سهمیه‌ای مصرف نمی‌شود |
+| سرورهای OpenAI و Google، از راه CLI خودشان | وقتی «نمای کلی» یا آنالیز باز است یا گزارش ربات روشن است؛ برای هر کدام حداکثر هر ۱۵ دقیقه | AI Code Dash دستور `codex app-server` و `agy -p /usage` را در پس‌زمینه اجرا می‌کند تا لیمیت را بگیرد. این دو با ورود خودشان می‌پرسند؛ AI Code Dash توکن آن‌ها را نمی‌خواند، مدلی صدا زده نمی‌شود و سهمیه‌ای مصرف نمی‌شود |
 | `fonts.googleapis.com` و `fonts.gstatic.com` | باز شدن داشبورد در مرورگر | دانلود فونت وزیرمتن |
 | `api.telegram.org` | فقط وقتی `bot.json` توکن دارد | گزارش‌ها، دستورها، پرسش‌های اجازه (با متن دستور یا بخشی از فایل) و پاسخ‌های Claude |
 | `claude.ai` | فقط با کلیک روی افزونه کروم | خواندن تاریخ تمدید پلن |
-| `api.github.com` | باز شدن داشبورد؛ حداکثر روزی یک بار | پرسیدن شماره آخرین نسخه ClaudeDash؛ داده‌ای از شما فرستاده نمی‌شود |
+| `api.github.com` | باز شدن داشبورد؛ حداکثر روزی یک بار | پرسیدن شماره آخرین نسخه AI Code Dash؛ داده‌ای از شما فرستاده نمی‌شود |
 | سرور frps خودتان | فقط وقتی `bot.json` بخش `tunnel` دارد | داده‌های فقط‌خواندنی داشبورد که مینی‌اپ تلگرام می‌خواهد |
 | `telegram.org` | فقط در مینی‌اپ تلگرام | اسکریپت مینی‌اپ تلگرام |
 
@@ -32,16 +34,16 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 
 **راه ۱: برنامه آماده (بدون Python)**
 
-1. `ClaudeDash.zip` را از [Releases](https://github.com/akmfad1/ClaudeDash/releases) دانلود و در پوشه‌ای که اجازه نوشتن دارید باز کنید (نه `Program Files`)؛ خود zip پوشه `ClaudeDash` را می‌سازد.
-2. `ClaudeDash.exe` را اجرا کنید. راهنمای کامل در `START-HERE.html` کنار آن است.
+1. `AICodeDash.zip` را از [Releases](https://github.com/akmfad1/AICodeDash/releases) دانلود و در پوشه‌ای که اجازه نوشتن دارید باز کنید (نه `Program Files`)؛ خود zip پوشه `AICodeDash` را می‌سازد.
+2. `AICodeDash.exe` را اجرا کنید. راهنمای کامل در `START-HERE.html` کنار آن است.
 
 **راه ۲: از کد**
 
 1. Python را از [python.org](https://www.python.org/downloads/windows/) نصب کنید و گزینه **Add python.exe to PATH** را بزنید. روی Python 3.12 آزموده شده؛ نسخه‌های دیگر آزموده نشده‌اند.
 2. کد را بگیرید (یا در گیت‌هاب **Code ← Download ZIP**):
    ```
-   git clone https://github.com/akmfad1/ClaudeDash.git
-   cd ClaudeDash
+   git clone https://github.com/akmfad1/AICodeDash.git
+   cd AICodeDash
    ```
 3. بسته‌های آیکون کنار ساعت را نصب کنید (`server.py` و `bot.py` به تنهایی بسته‌ای نمی‌خواهند):
    ```
@@ -50,10 +52,12 @@ ClaudeDash ابزاری مستقل است و وابسته به Anthropic یا م
 4. `start.bat` را اجرا کنید. داشبورد در `http://127.0.0.1:4848` باز می‌شود.
 
 **به‌روزرسانی:** اگر نسخه تازه‌ای منتشر شده باشد، پایین داشبورد پیوند «نسخه تازه» می‌آید (چیزی خودکار دانلود یا نصب نمی‌شود).
-برنامه آماده: از منوی کنار ساعت **خروج** را بزنید و zip تازه را در پوشه‌ای که `ClaudeDash` داخل آن است باز کنید و جایگزینی فایل‌ها را بپذیرید؛ `bot.json` و `local.json` می‌مانند، ولی
+برنامه آماده: از منوی کنار ساعت **خروج** را بزنید و zip تازه را در پوشه‌ای که `AICodeDash` داخل آن است باز کنید و جایگزینی فایل‌ها را بپذیرید؛ `bot.json` و `local.json` می‌مانند، ولی
 `pricing.json` جایگزین می‌شود. از کد: `git pull` و اجرای دوباره.
+از ClaudeDash (نسخه 0.2.2 و پیش‌تر): پوشه تازه `AICodeDash` است. در برنامه قدیمی «شروع با ویندوز» را خاموش و «خروج» را بزنید، `bot.json`،
+`local.json` و اگر هست `frpc.exe` را به پوشه تازه کپی کنید، و نشانی `statusline.py` را در `~/.claude/settings.json` درست کنید.
 
-**اگر Claude Code پیدا نشد:** برای شروع اجرا از داشبورد و ربات، ClaudeDash تازه‌ترین `claude.exe` را از نصب رسمی CLI
+**اگر Claude Code پیدا نشد:** برای شروع اجرا از داشبورد و ربات، AI Code Dash تازه‌ترین `claude.exe` را از نصب رسمی CLI
 (`%USERPROFILE%\.local\bin`) و برنامه دسکتاپ برمی‌دارد و اگر نبود، `claude` را در `PATH` می‌جوید. مسیر دیگر را در
 `bot.json` (کنار برنامه) بنویسید؛ این کلید برای داشبورد هم است و توکن ربات لازم ندارد:
 
@@ -77,8 +81,9 @@ python server.py --port 5000     # درگاه دیگر (پیش‌فرض 4848)
 - **شروع با ویندوز**: برنامه در `HKCU\...\Run` ثبت می‌شود و با ورود به ویندوز بی پنجره اجرا می‌شود.
 - **خروج**: اجرای باز ربات را هم می‌بندد.
 
-اگر برنامه از قبل باز باشد، اجرای دوباره فقط داشبورد را باز می‌کند. گزارش کار در `claudedash.log` است. آخرین خواندن سالم محدودیت‌ها و
-وضعیت گزارش ربات و هشدارهای فرستاده‌شده محدودیت‌ها در `local.json` می‌ماند. هیچ‌کدام در git نمی‌رود.
+اگر برنامه از قبل باز باشد، اجرای دوباره فقط داشبورد را باز می‌کند. گزارش کار در `aicodedash.log` است. آخرین خواندن سالم محدودیت‌ها و
+وضعیت گزارش ربات و هشدارهای فرستاده‌شده محدودیت‌ها در `local.json` می‌ماند و نمونه‌های
+لیمیت Codex و Antigravity در `limits.jsonl`. هیچ‌کدام در git نمی‌رود.
 
 برای نمایش کارت «تمدید پلن» (نوع حساب، چندمین هفته دوره ماهانه و تمدید بعدی)، تاریخ یک تمدید ماهانه را دستی در `local.json` بنویسید، مثلاً
 `"renewal": "2026-12-03T09:30:39Z"`؛ داشبورد خودش ماه به ماه جلو می‌برد. مقدار دقیق (`next_charge_at`) فقط در صفحه
@@ -96,7 +101,7 @@ pip install pyinstaller pystray pillow
 build.bat
 ```
 
-خروجی `dist\ClaudeDash.zip` است: `ClaudeDash.exe` (داشبورد + ربات + آیکون، بی نیاز به Python)، `index.html`، `pricing.json`،
+خروجی `dist\AICodeDash.zip` است: `AICodeDash.exe` (داشبورد + ربات + آیکون، بی نیاز به Python)، `index.html`، `icon.ico`، `pricing.json`،
 `bot.example.json`، پوشه `extension/` و راهنمای `START-HERE.html`. `bot.json` و `local.json` عمداً در بسته نیستند.
 در نسخه Exe، دوبار کلیک داشبورد را هم باز می‌کند و ورودی «شروع با ویندوز» با `--tray` بی‌صدا اجرا می‌شود.
 
@@ -107,7 +112,7 @@ release.bat 1.2.3
 ```
 
 پیش از آن `VERSION` در `server.py` باید همان شماره باشد (و کامیت شده باشد).
-روی `master` و بدون تغییر کامیت‌نشده: بسته را می‌سازد، `master` را push می‌کند و `ClaudeDash.zip` را با برچسب
+روی `master` و بدون تغییر کامیت‌نشده: بسته را می‌سازد، `master` را push می‌کند و `AICodeDash.zip` را با برچسب
 `v1.2.3` در Releases گیت‌هاب می‌گذارد (شرح نسخه = عنوان کامیت‌ها از برچسب قبلی). به `gh` واردشده نیاز دارد.
 از داخل Claude Code: `/release 1.2.3`.
 
@@ -122,6 +127,9 @@ release.bat 1.2.3
 | پیکربندی | تغییر مدل پیش‌فرض، مشاور، effort هر مدل، حالت مجوز، تغییر مدل هنگام پرچم ایمنی، Remote Control هنگام شروع، کانال به‌روزرسانی و روشن/خاموش افزونه‌ها (در `~/.claude/settings.json` نوشته می‌شود؛ حالت‌های `bypassPermissions` و `dontAsk` عمداً نیستند)، settings.json، افزونه‌ها، hookها، حافظه‌ها، CLAUDE.md سراسری (env و header سرورهای MCP نمایش داده نمی‌شود) |
 | زنده | نشست‌های فعال و رویدادهای ۳۰ دقیقه اخیر، هر ۴ ثانیه |
 
+اگر Codex یا Antigravity هم نصب باشد، کلید بالای فهرست ابزار را عوض می‌کند: «همه» جمع مصرف هر سه و اینکه الان کدام سهمیه خالی دارد، یا هر ابزار جدا
+(با نمودار تاریخچه لیمیت خودش). «مهارت‌ها و MCP» و «پیکربندی» فقط برای Claude Code است.
+
 ## نکته‌ها
 
 - هزینه‌ها **معادل قیمت API** است، نه مبلغ اشتراک. قیمت‌ها در `pricing.json` (دلار برای هر میلیون توکن: ورودی، خروجی، خواندن کش؛ نوشتن کش = ورودی × ۱٫۲۵ یا × ۲). مدل تازه را آن‌جا اضافه کنید.
@@ -130,9 +138,9 @@ release.bat 1.2.3
 - بازه زمانی: امروز، ۷ / ۳۰ / ۹۰ روز، همه، «دوره پلن» (از آخرین تمدید تا اکنون؛ به `renewal` در `local.json` نیاز دارد)، یا «دلخواه» با تاریخ شمسی (مثل `۱۴۰۵/۰۹/۰۱`، رقم فارسی یا لاتین).
 - پیشنهادها از درصد سهمیه و سرعت مصرف، و از داده‌های محلی هفته جاری (زمینه بزرگ، سهم Opus، زیرعامل‌ها، نشست پرمصرف) ساخته می‌شوند.
 - نوار وضعیت Claude Code (ترمینال) درصد ۵ ساعته و هفتگی را پس از هر پاسخ خودش دارد. با `statusline.py` همین عدد در `statusline.json` کنار برنامه ذخیره می‌شود و داشبورد تا ۵ دقیقه از آن استفاده می‌کند، بی درخواست به سرور. نصب در `~/.claude/settings.json`:
-  `"statusLine": {"type": "command", "command": "python \"<پوشه ClaudeDash>/statusline.py\""}`. اپ دسکتاپ نوار وضعیت را اجرا نمی‌کند، ولی خودش حدود هر ۱۵ دقیقه همین دو درصد را در `%APPDATA%\Claude\plan-usage-history.json` می‌نویسد؛ داشبورد اگر این عدد از آخرین خواندن تازه‌تر باشد آن را به کار می‌برد. اگر توکن ورود فایل `.credentials.json` منقضی شده باشد، داشبورد خودش آن را تازه می‌کند. منبع و زمان داده بالای صفحه نوشته می‌شود.
+  `"statusLine": {"type": "command", "command": "python \"<پوشه AI Code Dash>/statusline.py\""}`. اپ دسکتاپ نوار وضعیت را اجرا نمی‌کند، ولی خودش حدود هر ۱۵ دقیقه همین دو درصد را در `%APPDATA%\Claude\plan-usage-history.json` می‌نویسد؛ داشبورد اگر این عدد از آخرین خواندن تازه‌تر باشد آن را به کار می‌برد. اگر توکن ورود فایل `.credentials.json` منقضی شده باشد، داشبورد خودش آن را تازه می‌کند. منبع و زمان داده بالای صفحه نوشته می‌شود.
 - اگر خواندن محدودیت‌ها ممکن نشود، آخرین داده می‌ماند و بالای صفحه زمان آن و تلاش دوباره می‌آید (دلیل با نگه داشتن موشواره). اگر توکن ورود منقضی باشد، دلیل همین است (بی داده پیشین در کارت محدودیت)؛ با باز کردن Claude Code تازه می‌شود. درگاه را می‌توان با متغیر `PORT` هم داد.
-- Codex و Antigravity: خواننده‌ها در `providers.py` هستند. قالب فایل‌های Antigravity مستند نیست و ممکن است با نسخه تازه خوانده نشود؛ ابزارها و خطاهای آن نشان داده نمی‌شود. لیمیت Antigravity به `agy` نسخه 1.1.11 یا تازه‌تر نیاز دارد. متن گفت‌وگوهای این دو باز نمی‌شود و ربات برایشان هشدار نمی‌دهد.
+- Codex و Antigravity: خواننده‌ها در `providers.py` هستند. قالب فایل‌های Antigravity مستند نیست و ممکن است با نسخه تازه خوانده نشود؛ ابزارها و خطاهای آن فقط در متن گفت‌وگو دیده می‌شود، نه در آمار. لیمیت Antigravity به `agy` نسخه 1.1.11 یا تازه‌تر نیاز دارد. ربات ۸۰٪، ۹۵٪ و ریست لیمیت این دو را هم خبر می‌دهد (وقتی گزارش روشن است)، ولی ادامه دادن نشست از ربات فقط برای Claude Code است.
 - قالب فایل‌های Claude Code ممکن است با نسخه‌های تازه عوض شود؛ خواننده در `server.py` (`parse_file`) است.
 
 ## ربات تلگرام (`bot.py`)
@@ -187,7 +195,7 @@ release.bat 1.2.3
 ### داشبورد در تلگرام (مینی‌اپ، اختیاری)
 
 `/dash` یا دکمه «داشبورد» کنار جای پیام، داشبورد را داخل تلگرام باز می‌کند؛ فقط برای دیدن (اجرا و تغییر تنظیمات ندارد) و
-تا وقتی ClaudeDash روی این سیستم روشن است. مسیر: تلگرام ← `https://<name>.<domain>` روی سرور شما ← frps ← frpc روی این
+تا وقتی AI Code Dash روی این سیستم روشن است. مسیر: تلگرام ← `https://<name>.<domain>` روی سرور شما ← frps ← frpc روی این
 سیستم ← `127.0.0.1:4848`. اتصال را frpc از این سیستم باز می‌کند؛ روی مودم یا ویندوز درگاهی باز نمی‌شود.
 
 لازم است:
@@ -196,13 +204,13 @@ release.bat 1.2.3
    `wss` روی ۴۴۳ وصل می‌شود، پس درگاه دیگری لازم نیست)؛ رکورد DNS `*.<domain>` به سرور. frpc با `user = <name>` و
    `metadatas.token` وصل می‌شود: یک [server plugin](https://github.com/fatedier/frp/blob/dev/doc/server_plugin.md) روی
    frps توکن هر کاربر را بسنجد و فقط زیردامنه `<name>` را به او بدهد (یا `auth.token` مشترک بدون افزونه).
-2. `frpc.exe` (از [انتشارهای frp](https://github.com/fatedier/frp/releases)، `frp_*_windows_amd64.zip`) کنار ClaudeDash، یا
+2. `frpc.exe` (از [انتشارهای frp](https://github.com/fatedier/frp/releases)، `frp_*_windows_amd64.zip`) کنار AI Code Dash، یا
    مسیرش در کلید `frpc`.
 3. در `bot.json`:
    ```json
-   "tunnel": {"domain": "hub.example.com", "name": "claudedash", "token": "توکن کاربر claudedash"}
+   "tunnel": {"domain": "hub.example.com", "name": "aicodedash", "token": "توکن کاربر aicodedash"}
    ```
-   نشانی کنترل پیش‌فرض `tun.<domain>:443` است؛ برای نشانی دیگر کلید `"server": "host:port"`. ClaudeDash فایل
+   نشانی کنترل پیش‌فرض `tun.<domain>:443` است؛ برای نشانی دیگر کلید `"server": "host:port"`. AI Code Dash فایل
    `frpc.toml` را می‌سازد (توکن در آن نیست) و لاگ در `frpc.log` است.
 
 امنیت: صفحه برای همه باز می‌شود ولی داده‌ای ندارد. هر درخواست داده باید `initData` امضاشده تلگرام برای همین ربات را
@@ -225,20 +233,21 @@ release.bat 1.2.3
 
 <div dir="ltr">
 
-ClaudeDash is a small local dashboard for [Claude Code](https://code.claude.com) usage: plan limits, cost and token
+AI Code Dash is a small local dashboard for [Claude Code](https://code.claude.com) usage: plan limits, cost and token
 estimates per project and session, skills and MCP usage, configuration, and an optional Telegram bot to follow, start and
-approve runs from your phone. If OpenAI Codex or Google Antigravity is installed, their limits and usage are shown too.
+approve runs from your phone. If OpenAI Codex or Google Antigravity is installed, their limits, usage
+and conversations are shown too, each on its own or all together, and the bot reports their limits.
 **The interface is in Persian (right-to-left).** Windows only.
 
-ClaudeDash is an independent project, not affiliated with or endorsed by Anthropic. Claude and Claude Code are
-trademarks of Anthropic.
+AI Code Dash is an independent project, formerly named ClaudeDash, not affiliated with or endorsed by
+Anthropic, OpenAI, Google or Telegram. Product names and logos belong to their owners.
 
-**Install:** have Claude Code installed and signed in, then either download `ClaudeDash.zip` from
-[Releases](https://github.com/akmfad1/ClaudeDash/releases) and run `ClaudeDash.exe`, or, with Python (tested on 3.12):
+**Install:** have Claude Code installed and signed in, then either download `AICodeDash.zip` from
+[Releases](https://github.com/akmfad1/AICodeDash/releases) and run `AICodeDash.exe`, or, with Python (tested on 3.12):
 
 ```
-git clone https://github.com/akmfad1/ClaudeDash.git
-cd ClaudeDash
+git clone https://github.com/akmfad1/AICodeDash.git
+cd AICodeDash
 python -m pip install -r requirements.txt
 start.bat
 ```
@@ -250,8 +259,8 @@ Telegram-signed `initData` for your bot and chat, less than a day old, and nothi
 **What leaves your machine:** plan limits are read from an undocumented `api.anthropic.com` endpoint with Claude Code's
 local login token (at most every 5 minutes); the page loads a font from Google Fonts; the Telegram bot, only if you
 configure it, sends reports, permission prompts and replies through Telegram; the experimental Chrome extension reads the
-plan renewal date from claude.ai when clicked; while the overview or analysis is open, the `codex` and `agy` CLIs are run
-at most every 15 minutes to ask for their own limits (ClaudeDash does not read their tokens); once a day the dashboard asks api.github.com for the latest release number
+plan renewal date from claude.ai when clicked; while the overview or analysis is open or bot reports are on, the `codex` and `agy` CLIs are run
+at most every 15 minutes to ask for their own limits (AI Code Dash does not read their tokens); once a day the dashboard asks api.github.com for the latest release number
 (nothing is downloaded or installed automatically).
 
 **Shared PCs:** the dashboard has no login and `127.0.0.1` is shared by all Windows accounts, so another user on the

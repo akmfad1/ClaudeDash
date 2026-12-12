@@ -1,5 +1,5 @@
 @echo off
-rem release.bat 1.2.3 : build dist\ClaudeDash.zip, push master and publish it as GitHub release v1.2.3.
+rem release.bat 1.2.3 : build dist\AICodeDash.zip, push master and publish it as GitHub release v1.2.3.
 rem Needs the build.bat tools and a logged-in GitHub CLI (gh). Every check runs before anything is built or pushed.
 setlocal
 cd /d "%~dp0"
@@ -21,4 +21,4 @@ set "range=HEAD"
 for /f %%t in ('git describe --tags --abbrev^=0 2^>nul') do set "range=%%t..HEAD"
 git log --format="- %%s" %range% > build\notes.txt || exit /b 1
 git push -q origin master || exit /b 1
-call gh release create v%~1 dist\ClaudeDash.zip --target master --title "ClaudeDash %~1" --notes-file build\notes.txt || exit /b 1
+call gh release create v%~1 dist\AICodeDash.zip --target master --title "AI Code Dash %~1" --notes-file build\notes.txt || exit /b 1

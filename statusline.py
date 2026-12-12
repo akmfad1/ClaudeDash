@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Claude Code status line command. Claude Code passes it the plan limits (rate_limits: five_hour / seven_day,
-Pro/Max only) after each reply; this saves them next to this file as statusline.json, so ClaudeDash reads them
+Pro/Max only) after each reply; this saves them next to this file as statusline.json, so AI Code Dash reads them
 instead of asking Anthropic's server while Claude Code is in use, and prints a short status line.
 
 ~/.claude/settings.json:  "statusLine": {"type": "command", "command": "python \"<this folder>/statusline.py\""}
