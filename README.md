@@ -2,7 +2,11 @@
 
 <img src="docs/logo.png" width="180" alt="AI Code Dash">
 
-داشبورد سبک، فارسی و راست‌چین برای دیدن کارکرد Claude Code روی همین سیستم؛ و اگر نصب باشند، لیمیت و مصرف Codex و Antigravity.
+داشبورد سبک، فارسی و راست‌چین برای دیدن لیمیت و مصرف ابزارهای کدنویسی هوش مصنوعی روی همین سیستم: **Claude Code**، و اگر نصب باشند **OpenAI Codex** و **Google Antigravity**.
+
+- لیمیت هر سه ابزار کنار هم، با زمان ریست و اینکه الان کدام سهمیه خالی بیشتری دارد.
+- هزینه تخمینی، توکن، پروژه‌ها، نشست‌ها، متن گفت‌وگوها و آنالیز؛ برای هر ابزار جدا یا همه با هم.
+- ربات تلگرام (اختیاری): هشدار لیمیت هر سه ابزار، و شروع، ادامه و تأیید کارهای Claude Code از گوشی.
 
 AI Code Dash ابزاری مستقل است و وابسته به Anthropic، OpenAI، Google یا Telegram یا مورد تأیید آن‌ها نیست. نام‌ها و نشان‌های Claude، Codex، Antigravity و Telegram از آنِ صاحبانشان است. (نام پیشین این برنامه ClaudeDash بود.)
 
@@ -121,6 +125,7 @@ release.bat 1.2.3
 | تب | محتوا |
 |---|---|
 | نمای کلی | درصد محدودیت ۵ ساعته و هفتگی با زمان ریست و پیشنهادهای مصرف؛ هزینه، توکن، نشست و پروژه؛ هزینه و توکن روزانه؛ نقشه فعالیت هفته × ساعت؛ ابزارهای پرکاربرد؛ سهم مدل‌ها (فراخوانی‌های مشاور جدا)؛ وضعیت مشاور کنار فیلتر بازه (توضیح با نگه داشتن موشواره)؛ ترکیب توکن و کش؛ امروز / ۷ / ۳۰ روز؛ شاخص‌های کار |
+| آنالیز | سهم پروژه‌ها و مدل‌ها، پرمصرف‌ترین نشست‌ها، ساعت و روز مصرف، کش و هزینه هر پیام؛ برای Claude Code روند هفته‌ها و پنجره‌های ۵ ساعته هم |
 | پروژه‌ها | مصرف هر پروژه، آخرین فعالیت، ابزارها و مهارت‌های پرکاربرد؛ مرتب‌سازی با کلیک روی عنوان ستون‌ها (کلیک روی ردیف → نشست‌های همان پروژه) |
 | نشست‌ها | جست‌وجو، فیلتر و مرتب‌سازی با کلیک روی عنوان ستون‌ها؛ جزئیات هر نشست: گفت‌وگو، ابزارها، MCP، زیرعامل‌ها، ترکیب توکن و کش، توکن فکر کردن، هزینه هر مدل، بزرگ‌ترین زمینه، سطح تلاش، خطاهای API، فشرده‌سازی، و ثبت خود Claude Code (خطوط کد، زمان پاسخ و ابزارها، هزینه) |
 | مهارت‌ها و MCP | تعداد اجرای هر مهارت، سرور MCP و زیرعامل؛ مهارت‌های نصب‌شده و استفاده‌نشده |
@@ -128,7 +133,7 @@ release.bat 1.2.3
 | زنده | نشست‌های فعال و رویدادهای ۳۰ دقیقه اخیر، هر ۴ ثانیه |
 
 اگر Codex یا Antigravity هم نصب باشد، کلید بالای فهرست ابزار را عوض می‌کند: «همه» جمع مصرف هر سه و اینکه الان کدام سهمیه خالی دارد، یا هر ابزار جدا
-(با نمودار تاریخچه لیمیت خودش). «مهارت‌ها و MCP» و «پیکربندی» فقط برای Claude Code است.
+(با نمودار تاریخچه لیمیت خودش). انتخاب «همه» فقط وقتی می‌آید که بیش از یک ابزار داده داشته باشد. «مهارت‌ها و MCP» و «پیکربندی» فقط برای Claude Code است.
 
 ## نکته‌ها
 
@@ -233,10 +238,11 @@ release.bat 1.2.3
 
 <div dir="ltr">
 
-AI Code Dash is a small local dashboard for [Claude Code](https://code.claude.com) usage: plan limits, cost and token
-estimates per project and session, skills and MCP usage, configuration, and an optional Telegram bot to follow, start and
-approve runs from your phone. If OpenAI Codex or Google Antigravity is installed, their limits, usage
-and conversations are shown too, each on its own or all together, and the bot reports their limits.
+AI Code Dash is a small local dashboard for AI coding tools: [Claude Code](https://code.claude.com) and, if installed,
+OpenAI Codex and Google Antigravity. It shows the plan limits of all three side by side, and cost and token estimates,
+projects, sessions, conversations and analysis for each tool or all together. Skills, MCP usage and configuration are for
+Claude Code only. An optional Telegram bot warns about the limits of all three, and can follow, start and approve Claude
+Code runs from your phone.
 **The interface is in Persian (right-to-left).** Windows only.
 
 AI Code Dash is an independent project, formerly named ClaudeDash, not affiliated with or endorsed by
